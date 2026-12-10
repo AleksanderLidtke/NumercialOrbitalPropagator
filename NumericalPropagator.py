@@ -221,6 +221,8 @@ def calculateGravityAcceleration(stateVec, epoch, useGeoid):
         " Compute the acceleration due to the gravity potential at the given point. "
         # stateVec is defined w.r.t. Earth's centre of mass, so no need to account
         # for the geoid shape here.
+        #TODO here we're mixing stateVec in inertial, and gravity potential defined in Earth-fixed frames...
+        
         gravityAcceleration = gravitationalPotential/r* (-1.*stateVec[:3]/r) # First divide by the radius to get the acceleration value, then get the direction (towards centre of the Earth).
     else:
         r = numpy.linalg.norm(stateVec[:3]) # Earth-centred radius.
@@ -331,7 +333,7 @@ initialOrbitalPeriod = calculateCircularPeriod(state_0) # Orbital period of the 
 
 " Propagation time settings. "
 INTEGRATION_TIME_STEP_S = 10.0 # Time step at which the trajectory will be propagated.
-NO_ORBITS = 20 # For how manyu orbits to propagate.
+NO_ORBITS = 50 # For how many orbits to propagate.
 
 epochsOfInterest = pd.date_range(start=epoch_0,
                                  end=epoch_0+timedelta(seconds=NO_ORBITS*initialOrbitalPeriod),
@@ -354,6 +356,8 @@ propagatedStates2Body[0,:] = state_0 # Apply the initial condition.
 for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desired epochs statring from state_0.
     propagatedStates2Body[i,:] = RungeKutta4(propagatedStates2Body[i-1], epochsOfInterest[i-1],
                                         INTEGRATION_TIME_STEP_S, computeRateOfChangeOfState)
+
+#TODO the object never drifts in RAAN, so there is a problem somewhere.... all(propagatedStates[:,1]==0.0) all(propagatedStates[:,4]==0.0)
 
 " Compute quantities derived from the propagated state vectors. "
 altitudes = numpy.linalg.norm(propagatedStates[:,:3], axis=1) - EarthRadius # Altitudes above spherical Earth...
@@ -415,7 +419,7 @@ ax2.grid(True, which='both')
 
 ax2.plot(epochsOfInterest, altitudes, c='r', lw=2, ls='-')
 ax2.plot(epochsOfInterest, altitudes2Body, c='b', lw=2, ls='--')
-ax2_2.plot(epochsOfInterest, specificEnergies, c='m', lw=2, ls='-')
+ax2_2.plot(epochsOfInterest, specificEnergies, c='m', lw=2, ls=':')
 
 fig2.show()
 
