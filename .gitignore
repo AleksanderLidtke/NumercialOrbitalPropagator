@@ -63,3 +63,8 @@ target/
 *.toc
 *.fdb_latexmk
 *.fls
+
+# Claude Code: personal settings, hook scripts and the command log stay local
+.claude/settings.local.json
+.claude/hooks/
+.claude/bash-log.txt
