@@ -30,6 +30,7 @@ conveniences such as broadcasting and fancy indexing in plotting and
 post-processing.
 """
 
+import functools
 import math
 from datetime import datetime, timedelta, timezone
 
@@ -38,6 +39,7 @@ import matplotlib.pyplot
 
 import nrlmsise_00_header, nrlmsise_00
 import frames
+import spaceWeather
 from constants import GM, EARTH_EQUATORIAL_RADIUS
 from utilities import Arrow3D
 
@@ -56,7 +58,8 @@ def readEGM96Coefficients():
     The file is opened with a relative path, so run the script from the
     repository folder. It contains degrees 2 to 304 complete, but degree 305
     only up to order 264, and nothing above it: the file is truncated (the
-    full EGM96 model goes to degree and order 360). So use MAX_DEGREE <= 304.
+    full EGM96 model goes to degree and order 360). So use
+    forceModel['maxDegree'] <= 304.
     Degrees 0 and 1 are added here: C_00 = 1 (the central term) and C_10 = C_11 = S_11 = 0
     (because the origin is at the Earth's centre of mass).
 
@@ -88,8 +91,8 @@ def readEGM96Coefficients():
         Sanity check: J2 = -sqrt(5) * C-bar_20 = 1.0826e-3.
     TODO(step 3): for portability to C/C++, consider storing the coefficients
         in two 2D arrays C[n][m] and S[n][m] of size
-        (MAX_DEGREE+1) x (MAX_DEGREE+1), lower triangle used, instead of a
-        dict of lists. Only read degrees up to MAX_DEGREE.
+        (maxDegree+1) x (maxDegree+1), lower triangle used, instead of a
+        dict of lists. Only read degrees up to maxDegree.
     """
     " Read the coefficients. "
     # Each line is: degree, order, C, S, sigma C, sigma S, separated by one or
@@ -118,6 +121,47 @@ def readEGM96Coefficients():
         Scoeffs[degrees[i]].append( ScoeffsTemp[i] )
         
     return Ccoeffs, Scoeffs
+
+def getGeopotentialCoefficients(gravityField, elapsedSecs, maxDegree):
+    """ Get the geopotential coefficients that apply at a given epoch.
+
+    The Earth's gravity field changes with time, so the force model asks for
+    the coefficients at every epoch instead of using a fixed set. For now this
+    returns the static EGM96 coefficients unchanged.
+
+    TODO(step 3, after the geopotential works): add the time-variable part of
+    the field, as corrections Delta-C_nm(t), Delta-S_nm(t) to the static
+    coefficients, following the IERS Conventions 2010, Chapter 6:
+        - Secular rates of the low-degree zonals (C20, C30, C40), mostly from
+          post-glacial rebound. EGM96 refers to epoch 1986.0, so they're
+          needed to bring it to the propagation epoch (Section 6.1).
+        - Solid Earth tides from the Sun and the Moon (Section 6.2). Usually
+          the largest time-variable term. Needs the Sun and Moon positions,
+          which luni-solar gravity needs anyway.
+        - Ocean tides (Section 6.3).
+        - Solid Earth and ocean pole tides, from polar motion, mostly in C21
+          and S21 (Sections 6.4 and 6.5). Uses xp, yp from frames.EOP.
+    Watch the tide system: the IERS models assume a particular permanent-tide
+    convention for C20 ("zero tide" or "tide free"); check which one EGM96
+    uses before adding the solid Earth tides, or the permanent tide is
+    counted twice or not at all.
+
+    Arguments
+    ----------
+    gravityField - dict with keys 'C' and 'S', the static, fully normalised
+        coefficients as returned by readEGM96Coefficients (dicts keyed by
+        degree n, with lists indexed by order m).
+    elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0.
+        Unused until the time-variable terms are added.
+    maxDegree - int, highest degree needed. Unused for now; useful to compute
+        only the corrections that are needed.
+
+    Returns
+    ----------
+    2-tuple (C, S) of the fully normalised coefficients at the epoch, in the
+        same format as gravityField['C'] and gravityField['S'].
+    """
+    return gravityField['C'], gravityField['S']
 
 # Old note: "RK4 causes some numerical oscillation and dissipation in
 #   propagation, even in two-body problem. Need something better."
@@ -217,21 +261,14 @@ def calculateGeocentricLatLon(stateVec, elapsedSecs):
 
     return colat, lon, r
 
-def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
+def calculateDragAcceleration(stateVec, elapsedSecs, forceModel, satellite):
     """ Calculate the acceleration due to atmospheric drag acting on the
     satellite at a given state (3 positions and 3 velocities) and epoch,
     using the NRLMSISE-00 atmospheric density model.
 
-    Uses these globals, set in the settings cells:
-        F10_7A - float, 81-day average of the F10.7 solar radio flux, in solar
-            flux units (1 sfu = 1e-22 W m^-2 Hz^-1).
-        F10_7 - float, daily F10.7 for the previous day, in sfu.
-        MagneticIndex - float, daily geomagnetic index Ap (in units of 2 nT).
-        NRLMSISEaph - nrlmsise_00_header.ap_array, 3-hourly ap values (only
-            used if NRLMSISEflags.switches[9] == -1).
-        NRLMSISEflags - nrlmsise_00_header.nrlmsise_flags, model switches.
-        Cd - float, dimensionless drag coefficient.
-        dragArea - float, cross-sectional area exposed to the flow, in m^2.
+    The space weather (F10.7, its 81-day average, daily Ap and the 3-hourly ap
+    history) is looked up at the epoch from data/SW-All.csv with
+    spaceWeather.getSpaceWeather, so it changes during the propagation.
 
     Arguments
     ----------
@@ -239,9 +276,16 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
         three velocities in the inertial frame (GCRS), in m and m/s,
         respectively.
     elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0,
-        at which the acceleration is to be computed (currently unused, see
-        the TODO below).
-    satMass - float, satellite mass in kg.
+        at which the acceleration is to be computed. Used for the space
+        weather; the epoch-dependent NRLMSISE-00 inputs (day of year, time of
+        day, local solar time) are still missing, see the TODO below.
+    forceModel - dict with the force model settings (see the "FORCE MODEL
+        SETTINGS" cell). Uses 'nrlmsiseFlags', a
+        nrlmsise_00_header.nrlmsise_flags with the model switches.
+    satellite - dict with the satellite properties (see the "SATELLITE" cell):
+        'mass' - float, mass in kg,
+        'Cd' - float, dimensionless drag coefficient,
+        'dragArea' - float, cross-sectional area exposed to the flow, in m^2.
 
     Returns
     ----------
@@ -259,16 +303,16 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
         spherical Earth, norm(r) - EARTH_EQUATORIAL_RADIUS.
     BUG 2 - units: output d[5] is in g/cm^3 when flags.switches[0] == 0.
         Since 1 g/cm^3 = 1000 kg/m^3, the conversion is *1000, not /1000.
-        Alternatively, set NRLMSISEflags.switches[0] = 1 for SI output
+        Alternatively, set nrlmsiseFlags.switches[0] = 1 for SI output
         (kg/m^3), and then don't convert at all.
     BUG 3 - flags: nrlmsise_flags() initialises ALL switches to 0, which turns
         OFF every variation in the model (F10.7, time-independent and
         annual/semiannual variations, diurnal, geomagnetic activity ...).
         The standard setting is switches[0] = 0 (or 1 for SI, see above) and
         switches[1..23] = 1; see nrlmsise_00_test.py. Set it once where
-        NRLMSISEflags is created. switches[9] = -1 makes the model use the
-        3-hourly ap array (NRLMSISEaph) instead of the daily ap. Leave it at
-        1 while NRLMSISEaph is all zeros.
+        nrlmsiseFlags is created. switches[9] = -1 makes the model use the
+        3-hourly ap history (filled from data/SW-All.csv) instead of the daily
+        Ap, which models geomagnetic storms better.
     BUG 4 - force direction: numpy.power(v, 2) squares each COMPONENT, so the
         sign is lost and the "drag" always points along -x, -y and -z,
         whatever the direction of motion. The drag acceleration is
@@ -300,8 +344,6 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
           correct only once sec and g_long are filled in; with zeros it gives
           0. Note the "local apparent solar time" caveat in
           nrlmsise_00_header.py.
-        - F10.7, F10.7A and ap are constants for now. Later, read them from
-          the CelesTrak space-weather file (SW-All.csv).
     Use gtd7d() instead of gtd7() for drag. gtd7d's d[5] includes anomalous
         oxygen, which matters above ~500 km (see the nrlmsise_output
         docstring).
@@ -311,35 +353,35 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
         tens to hundreds of metres per day, depending on F10.7.
         da/dt = -rho * (Cd*A/m) * sqrt(GM*a) is a good first-order check for
         a circular orbit.
-    Also, satMass is a global; for C portability, pass Cd, A and m (or the
-    ballistic coefficient) in explicitly, together with the space weather.
     """
     #    " Prepare the atmospheric density model inputs. "
 #    #TODO - calculate the altitude, latitude, longitude in drag calculation
     altitude_km = numpy.linalg.norm(stateVec[:3])/1000.0 #TODO this isn't altitude in km, but radius in km. Is this OK?
 
+    currentSpaceWeather = spaceWeather.getSpaceWeather(epoch_0, elapsedSecs) # Solar and geomagnetic activity at this epoch.
+    apHistory = nrlmsise_00_header.ap_array()
+    apHistory.a = currentSpaceWeather['apArray']
     NRLMSISEinput = nrlmsise_00_header.nrlmsise_input(year=0, doy=0, sec=0.0, #TODO should account for the actual epoch in drag calculation...
                                         alt=altitude_km, g_lat=0.0, g_long=0.0, #TODO should account for the geodetic latitude and longitude in the drag calculation...
-                                        lst=0.0, f107A=F10_7A, f107=F10_7, #TODO should account for the local solar time in the drag calculation...
-                                        ap=MagneticIndex, ap_a=NRLMSISEaph)
+                                        lst=0.0, f107A=currentSpaceWeather['F10.7A'], f107=currentSpaceWeather['F10.7'], #TODO should account for the local solar time in the drag calculation...
+                                        ap=currentSpaceWeather['Ap'], ap_a=apHistory)
     nrlmsise_00_header.lstCalc( NRLMSISEinput ) # Calculate the local solar time.
     
     " Use the calculated atmospheric density to compute the drag force. "
-    NRLMSISEoutpt = nrlmsise_00_header.nrlmsise_output(); nrlmsise_00.gtd7(NRLMSISEinput, NRLMSISEflags, NRLMSISEoutpt);
+    NRLMSISEoutpt = nrlmsise_00_header.nrlmsise_output(); nrlmsise_00.gtd7(NRLMSISEinput, forceModel['nrlmsiseFlags'], NRLMSISEoutpt);
     atmosphericDensity = NRLMSISEoutpt.d[5]/1000.0 # Change from gm/cm3 to kg/m3
-    dragForce = -0.5*atmosphericDensity*dragArea*Cd* numpy.power(stateVec[3:],2) # Drag foce in Newtons.
-    return dragForce/satMass
+    dragForce = -0.5*atmosphericDensity*satellite['dragArea']*satellite['Cd']* numpy.power(stateVec[3:],2) # Drag foce in Newtons.
+    return dragForce/satellite['mass']
 
-def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
+def calculateGravityAcceleration(stateVec, elapsedSecs, forceModel):
     """ Calculate the acceleration due to the Earth's gravity acting on the
     satellite at a given state (3 positions and 3 velocities). The satellite's
     mass is neglected, i.e. this is the restricted two-body problem plus,
     optionally, the non-spherical part of the Earth's gravity field.
 
-    Uses these globals: GM and EARTH_EQUATORIAL_RADIUS (from constants.py),
-    MAX_DEGREE (int, highest degree of the expansion), Ccoeffs and Scoeffs
-    (from readEGM96Coefficients), and epoch_0 (through
-    calculateGeocentricLatLon).
+    Uses GM and EARTH_EQUATORIAL_RADIUS from constants.py, and epoch_0
+    (through calculateGeocentricLatLon). The geopotential coefficients are
+    looked up at the epoch with getGeopotentialCoefficients.
 
     Arguments
     ----------
@@ -348,9 +390,14 @@ def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
         respectively. Only the positions are used.
     elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0,
         at which the acceleration is to be computed. Needed for the
-        Earth-fixed position when useGeoid is True.
-    useGeoid - bool, whether to use the EGM96 geopotential expansion up to
-        MAX_DEGREE (True) or only the central, point-mass term (False).
+        Earth-fixed position and the coefficients when 'useGeoid' is True.
+    forceModel - dict with the force model settings (see the "FORCE MODEL
+        SETTINGS" cell). Uses:
+        'useGeoid' - bool, whether to use the EGM96 geopotential expansion
+            up to 'maxDegree' (True) or only the central, point-mass term
+            (False),
+        'maxDegree' - int, highest degree of the expansion,
+        'gravityField' - dict with the static coefficients 'C' and 'S'.
 
     Returns
     ----------
@@ -414,7 +461,8 @@ def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
         and dP-bar_nm/dlat recursions, then transform to Cartesian. This is
         more work, and it's singular at the poles.
     Checks, in order:
-        a) MAX_DEGREE = 0 must reproduce the two-body acceleration exactly.
+        a) forceModel['maxDegree'] = 0 must reproduce the two-body
+           acceleration exactly.
         b) Compare a_ecef against a central finite difference of U (write a
            separate potential function from the formula above; a step of
            ~1 m in each coordinate is fine). Agreement should be ~1e-9
@@ -429,14 +477,17 @@ def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
            rotate). The Jacobi integral in ECEF,
            0.5*|v_ecef|^2 - 0.5*|omega_E x r|^2 - U, is.
     """
-    if useGeoid:
+    if forceModel['useGeoid']:
         " Compute geocentric co-latitude, longitude & radius. "
         colatitude,longitude,r = calculateGeocentricLatLon(stateVec, elapsedSecs)
+        maxDegree = forceModel['maxDegree']
+        Ccoeffs, Scoeffs = getGeopotentialCoefficients(forceModel['gravityField'],
+                                                       elapsedSecs, maxDegree) # Coefficients at this epoch.
 
         " Find the gravitational potential at the desired point. "
         # See Eq. 1 in Cunningham (1996) for the general form of the geopotential expansion.
         gravitationalPotential = 0.0 # Potential of the gravitational field at the stateVec location.
-        for degree in range(0, MAX_DEGREE+1): # Go through all the desired orders and compute the geoid corrections to the sphere.
+        for degree in range(0, maxDegree+1): # Go through all the desired orders and compute the geoid corrections to the sphere.
             temp = 0. # Contribution to the potential from the current degree and all corresponding orders.
             legendreCoeffs = scipy.special.legendre(degree) # Legendre polynomial coefficients corresponding to the current degree.
             for order in range(degree+1): # Go through all the orders corresponding to the currently evaluated degree.
@@ -461,13 +512,14 @@ def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
 
     return gravityAcceleration
     
-def computeRateOfChangeOfState(stateVector, elapsedSecs):
+def computeRateOfChangeOfState(stateVector, elapsedSecs, forceModel, satellite):
     """ Compute the rate of change of the state vector, i.e. the right-hand side
     of the equations of motion dX/dt = f(X, t), for use with RungeKutta4.
 
-    Uses these globals to select the force model: USE_GEOID (bool, passed to
-    calculateGravityAcceleration), USE_DRAG (bool) and satelliteMass (float,
-    kg, passed to calculateDragAcceleration).
+    RungeKutta4 calls the rate-of-change function with (X, t) only, so bind
+    the other two arguments first, e.g.
+        functools.partial(computeRateOfChangeOfState, forceModel=forceModel,
+                          satellite=satellite).
 
     Arguments
     ----------
@@ -476,6 +528,12 @@ def computeRateOfChangeOfState(stateVector, elapsedSecs):
         respectively.
     elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0,
         at which the rate of change is to be computed.
+    forceModel - dict with the force model settings (see the "FORCE MODEL
+        SETTINGS" cell): 'useGeoid', 'maxDegree' and 'gravityField' for
+        calculateGravityAcceleration; 'useDrag' (bool, whether to add the
+        drag acceleration) and 'nrlmsiseFlags' for calculateDragAcceleration.
+    satellite - dict with the satellite properties (see the "SATELLITE"
+        cell), used by calculateDragAcceleration.
 
     Returns
     ----------
@@ -485,12 +543,12 @@ def computeRateOfChangeOfState(stateVector, elapsedSecs):
     """
     # A vector of the gravity force from EGM96 model.
     gravityAcceleration = calculateGravityAcceleration(stateVector, elapsedSecs,
-                                                       USE_GEOID)
+                                                       forceModel)
 
-    if USE_DRAG:
+    if forceModel['useDrag']:
         # A vector of the drag computed with NRLMSISE-00.
         dragAcceleration = calculateDragAcceleration(stateVector, elapsedSecs,
-                                                     satelliteMass)
+                                                     forceModel, satellite)
     else:
         dragAcceleration = [0.,0.,0.]
     
@@ -517,12 +575,16 @@ def calculateCircularPeriod(stateVec):
     return 2*math.pi*numpy.sqrt(math.pow(numpy.linalg.norm(stateVec[:3]),3)/GM)
 
 #%% FORCE MODEL SETTINGS.
-" Gravity model settings. "
-
-MAX_DEGREE = 2 # Maximum degree of the geopotential harmocic expansion to use. 0 equates to two-body problem.
-USE_GEOID = True # Whether to account for Earth's geoid (True) or assume two-body problem (False).
-USE_DRAG = False # Whether to account for drag acceleration (True), or ignore it (False).
-Ccoeffs, Scoeffs = readEGM96Coefficients() # Get the gravitational potential exampnsion coefficients.
+# Everything the force model needs is passed to the force functions explicitly
+# in two dicts, forceModel and satellite (see computeRateOfChangeOfState), not
+# read from globals, so each propagation uses exactly the model it's given.
+# Inputs that change with time aren't stored as numbers at all: the force
+# functions look them up at every epoch:
+#   - space weather (F10.7, F10.7A, Ap, 3-hourly ap) from data/SW-All.csv,
+#     with spaceWeather.getSpaceWeather,
+#   - geopotential coefficients with getGeopotentialCoefficients (static
+#     EGM96 for now, see the TODO there),
+#   - Earth orientation from data/finals2000A.all, with frames.gcrsToItrsMatrix.
 
 " Atmospheric density model settings. "
 # TODO(step 5): all 24 switches default to 0 here, which disables every
@@ -530,26 +592,29 @@ Ccoeffs, Scoeffs = readEGM96Coefficients() # Get the gravitational potential exa
 #   does) and decide on switches[0] (0: g/cm^3 output, 1: SI kg/m^3). See the
 #   notes in calculateDragAcceleration.
 NRLMSISEflags = nrlmsise_00_header.nrlmsise_flags()
-NRLMSISEaph = nrlmsise_00_header.ap_array() #TODO NRLMSISE header should contain the following:
-# * Array containing the following magnetic values:
-# *   0 : daily AP
-# *   1 : 3 hr AP index for current time
-# *   2 : 3 hr AP index for 3 hrs before current time
-# *   3 : 3 hr AP index for 6 hrs before current time
-# *   4 : 3 hr AP index for 9 hrs before current time
-# *   5 : Average of eight 3 hr AP indicies from 12 to 33 hrs
-# *           prior to current time
-# *   6 : Average of eight 3 hr AP indicies from 36 to 57 hrs
-# *           prior to current time
-F10_7A = 70 # 81-day average F10.7.
-F10_7 = 180 # Daily F10.7 for the previous day.
-MagneticIndex = 40 # Daily magnetic index.
+
+forceModel = {
+    'useGeoid': True, # Whether to use the EGM96 geopotential expansion (True) or only the central term, i.e. the two-body problem (False).
+    'maxDegree': 2, # Maximum degree of the geopotential harmonic expansion. 0 equates to the two-body problem.
+    'gravityField': dict(zip(('C', 'S'), readEGM96Coefficients())), # Static EGM96 coefficients; see getGeopotentialCoefficients.
+    'useDrag': False, # Whether to account for drag acceleration (True), or ignore it (False).
+    'nrlmsiseFlags': NRLMSISEflags, # NRLMSISE-00 model switches.
+}
+
+#%% SATELLITE.
+# TODO: these are constant during a propagation for now. When manoeuvres are
+#   added, the mass changes: make it a 7th element of the state vector, with
+#   dm/dt = -thrust/(Isp*g0) from the thrust model, so that RK4 integrates it
+#   together with the position and velocity. Cd and the drag area depend on
+#   the attitude (and Cd on the flow regime), so they could become functions
+#   of the state and epoch instead of numbers.
+satellite = {
+    'mass': 1000., # kg
+    'Cd': 2.2, # Drag coefficient, dimensionless.
+    'dragArea': 5.0, # Area exposed to atmospheric drag, m^2.
+}
 
 #%% PROPAGATE THE ORBIT NUMERICALLY.
-" Initial properties of the satellite. "
-satelliteMass = 1000. # kg
-Cd = 2.2 # Drag coefficient, dimensionless.
-dragArea = 5.0 # Area exposed to atmospheric drag, m2.
 
 " Initial state of the satellite. "
 # TODO(step 4): this initial state is a POLAR orbit: position along +X and
@@ -604,23 +669,25 @@ propagatedStates = numpy.zeros( (len(epochsOfInterest),6) ) # State vectors at t
 propagatedStates2Body = numpy.zeros( (len(epochsOfInterest),6) ) # W/o geoid, i.e. two-body acceleration for comparison.
 
 " Actual numerical propagation main loop. "
+# RungeKutta4 calls the rate-of-change function as f(X, t); partial binds the
+# force model and satellite properties of this propagation.
+rateOfChange = functools.partial(computeRateOfChangeOfState,
+                                 forceModel=forceModel, satellite=satellite)
 propagatedStates[0,:] = state_0 # Apply the initial condition.
 for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desired epochs statring from state_0.
     propagatedStates[i,:] = RungeKutta4(propagatedStates[i-1], elapsedSecsOfInterest[i-1],
-                                        INTEGRATION_TIME_STEP_S, computeRateOfChangeOfState)
+                                        INTEGRATION_TIME_STEP_S, rateOfChange)
     #TODO check if altitude isn't too low during propagation.
 
-# Propagate with two-body for comparison.
-# TODO(step 4): switching the force model by changing a global is fragile: re-
-#   running only the first loop in a cell-based session silently uses two-body.
-#   Pass the force-model settings (useGeoid, useDrag, maxDegree, ...) into
-#   computeRateOfChangeOfState explicitly, e.g. with a small dict or a
-#   functools.partial. Explicit arguments also map onto a C struct.
-USE_GEOID = False
+# Propagate with two-body for comparison: a copy of the force model with only
+# the central gravity term. forceModel itself is unchanged.
+forceModel2Body = dict(forceModel, useGeoid=False, useDrag=False)
+rateOfChange2Body = functools.partial(computeRateOfChangeOfState,
+                                      forceModel=forceModel2Body, satellite=satellite)
 propagatedStates2Body[0,:] = state_0 # Apply the initial condition.
 for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desired epochs statring from state_0.
     propagatedStates2Body[i,:] = RungeKutta4(propagatedStates2Body[i-1], elapsedSecsOfInterest[i-1],
-                                        INTEGRATION_TIME_STEP_S, computeRateOfChangeOfState)
+                                        INTEGRATION_TIME_STEP_S, rateOfChange2Body)
 
 #TODO the object never drifts in RAAN, so there is a problem somewhere.... all(propagatedStates[:,1]==0.0) all(propagatedStates[:,4]==0.0)
 
@@ -652,7 +719,7 @@ for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desir
 #     initial state, expect along-track differences of order tens of km per orbit.
 altitudes = numpy.linalg.norm(propagatedStates[:,:3], axis=1) - EARTH_EQUATORIAL_RADIUS # Altitudes above spherical Earth...
 specificEnergies = [ numpy.linalg.norm(x[3:])*numpy.linalg.norm(x[3:]) -
-                    GM*satelliteMass/numpy.linalg.norm(x[:3]) for x in propagatedStates] # ...and corresponding specific orbital energies.
+                    GM*satellite['mass']/numpy.linalg.norm(x[:3]) for x in propagatedStates] # ...and corresponding specific orbital energies.
 
 altitudes2Body = numpy.linalg.norm(propagatedStates2Body[:,:3], axis=1) - EARTH_EQUATORIAL_RADIUS
 

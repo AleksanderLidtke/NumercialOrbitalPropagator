@@ -30,6 +30,10 @@ MJD_J2000 = 51544.5 # Modified Julian Date of the J2000.0 epoch (2000-01-01 12:0
 MJD_EPOCH = datetime(1858, 11, 17, tzinfo=timezone.utc) # Calendar date of MJD 0.0.
 TT_MINUS_TAI = 32.184 # s, exact by definition (IAU 1991 Resolution A4).
 
+#%% SPACE WEATHER.
+SECONDS_PER_AP_INTERVAL = 3*3600.0 # The geomagnetic ap index is given for 3-hour intervals, s.
+AP_INTERVALS_PER_DAY = 8
+
 #%% EARTH: GRAVITY FIELD (EGM96). Use these with the EGM96 coefficients.
 GM = 3986004.415E8 # Earth's gravitational parameter from EGM96, m^3/s^2.
 EARTH_EQUATORIAL_RADIUS = 6378136.3 # Reference radius (scale factor) of EGM96, m.

@@ -24,6 +24,12 @@ these IERS files from `data/`:
 * `tab5.2a.txt`, `tab5.2b.txt`, `tab5.2d.txt` - IAU 2006/2000A series for the celestial pole (X, Y) and the
   CIO locator (s) from the IERS Conventions 2010, Chapter 5. These don't change.
 
+## Space weather
+`spaceWeather.py` looks up the solar and geomagnetic activity for NRLMSISE-00 (F10.7, its 81-day average,
+daily Ap and 3-hourly ap) at each epoch of the propagation from `data/SW-All.csv`. It uses the daily rows:
+observations since 1957 and about 45 days of predictions. Re-download it from
+https://celestrak.org/SpaceData/SW-All.csv to propagate drag further into the future.
+
 ## Usage
 `NumericalPropagator.py` is a script split into `#%%` cells (Spyder, VS Code, or plain
 `python NumericalPropagator.py`). The force model and propagation settings are at the top of the cells.
