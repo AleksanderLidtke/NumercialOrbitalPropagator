@@ -48,19 +48,13 @@ class Arrow3D(FancyArrowPatch):
 
 def inertialToVNC(position, velocity):
     """ Matrix from an inertial frame (GCRS, TEME, ECI or similar) to the
-    Velocity - Normal - Co-normal (VNC) frame of an orbit. As implemented, the
-    rows are the unit vectors:
+    Velocity - Normal - Co-normal (VNC) frame of an orbit. The rows are the
+    unit vectors of the right-handed triad:
         V - along the velocity,
         N - along the orbit normal, r x v (the angular momentum direction),
-        C - N x V, which points radially INWARD for a circular orbit.
-
-    TODO(step 4): V, N, C as implemented form a LEFT-handed triad, so the matrix
-        is a reflection (determinant -1), not a rotation. The usual definition is
-        C = V x N (radially outward for a circular orbit), which makes the triad
-        right-handed. Check: numpy.linalg.det(M) must be +1. Also, the last
-        normalisation line normalises normalUnit_inertial again instead of
-        coNormalUnit_inertial (harmless, because the cross product of two
-        orthogonal unit vectors is already a unit vector).
+        C - V x N, which points radially outward for a circular orbit.
+    (Until December 2026, C was N x V, i.e. radially inward, which made the
+    triad left-handed and the matrix a reflection with determinant -1.)
 
     Arguments
     ----------
@@ -78,8 +72,8 @@ def inertialToVNC(position, velocity):
     velocityUnit_inertial = velocity/math.sqrt(velocity.dot(velocity)) # Unit velocity vector expressed in inertial frame.
     normalUnit_inertial = numpy.cross (position, velocityUnit_inertial)
     normalUnit_inertial = normalUnit_inertial/math.sqrt(normalUnit_inertial.dot(normalUnit_inertial)) # Normal unit vector expressed in inertial frame.
-    coNormalUnit_inertial = numpy.cross( normalUnit_inertial, velocityUnit_inertial)
-    normalUnit_inertial = normalUnit_inertial/math.sqrt(normalUnit_inertial.dot(normalUnit_inertial)); # Co-normal (along radial) unit vector expressed in inertial frame.
+    coNormalUnit_inertial = numpy.cross( velocityUnit_inertial, normalUnit_inertial) # V x N: right-handed triad.
+    coNormalUnit_inertial = coNormalUnit_inertial/math.sqrt(coNormalUnit_inertial.dot(coNormalUnit_inertial)); # Co-normal (radially outward for circular orbits) unit vector expressed in inertial frame.
     
     xAxisUnitVectorInertial=numpy.array([1.,0.,0.]) # Unit vecotrs of the inertial reference frame.
     yAxisUnitVectorInertial=numpy.array([0.,1.,0.])
@@ -95,18 +89,13 @@ def inertialToVNC(position, velocity):
 def inertialToRTC(position, velocity):
     """ Matrix from an inertial frame (GCRS, TEME, ECI or similar) to the Radial -
     Transverse - Cross-track (RTC) frame of an orbit, also called radial /
-    along-track / cross-track (RSW in Vallado, RTN or RIC elsewhere). As
-    implemented, the rows are the unit vectors:
+    along-track / cross-track (RSW in Vallado, RTN or RIC elsewhere). The rows
+    are the unit vectors of the right-handed triad:
         R - along the position vector,
-        T - R x C, which points AGAINST the velocity for a circular orbit,
+        T - C x R, which points along the velocity for a circular orbit,
         C - along the orbit normal, r x v.
-
-    TODO(step 4): R, T, C as implemented form a LEFT-handed triad, so the matrix
-        is a reflection (determinant -1), not a rotation, and the along-track
-        component has the wrong sign. The usual definition is T = C x R (along
-        the velocity for a circular orbit), which makes R, T, C right-handed.
-        Check: numpy.linalg.det(M) must be +1, and for r = [7e6, 0, 0],
-        v = [0, 7.5e3, 0], M must be the identity matrix.
+    (Until December 2026, T was R x C, i.e. against the velocity, which made
+    the triad left-handed and the matrix a reflection with determinant -1.)
 
     Arguments
     ----------
@@ -124,7 +113,7 @@ def inertialToRTC(position, velocity):
     radialUnit_inertial = position/math.sqrt(position.dot(position)) # Unit radial vector expressed in inertial frame.
     crossUnit_inertial = numpy.cross(position, velocity)
     crossUnit_inertial = crossUnit_inertial/math.sqrt(crossUnit_inertial.dot(crossUnit_inertial)) # Cross-track unit vector expressed in the inertial reference frame.
-    transverseUnit_inertial = numpy.cross(radialUnit_inertial, crossUnit_inertial)
+    transverseUnit_inertial = numpy.cross(crossUnit_inertial, radialUnit_inertial) # C x R: right-handed triad.
     transverseUnit_inertial = transverseUnit_inertial/math.sqrt(transverseUnit_inertial.dot(transverseUnit_inertial)) # Transverse unit vector expressed in the inertial reference frame.
 
     xAxisUnitVectorInertial=numpy.array([1.,0.,0.]) # Unit vecotrs of the inertial reference frame.

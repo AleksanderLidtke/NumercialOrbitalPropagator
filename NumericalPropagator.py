@@ -650,9 +650,6 @@ for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desir
 #     cross-track frame (utilities.inertialToRTC). This shows the size of the
 #     perturbation far better than the 3D plot. With J2 and the same
 #     initial state, expect along-track differences of order tens of km per orbit.
-#   - Before using utilities.inertialToRTC or inertialToVNC, fix their
-#     handedness: both currently return reflections (determinant -1), not
-#     rotations. See the TODO(step 4) notes in their docstrings.
 altitudes = numpy.linalg.norm(propagatedStates[:,:3], axis=1) - EARTH_EQUATORIAL_RADIUS # Altitudes above spherical Earth...
 specificEnergies = [ numpy.linalg.norm(x[3:])*numpy.linalg.norm(x[3:]) -
                     GM*satelliteMass/numpy.linalg.norm(x[:3]) for x in propagatedStates] # ...and corresponding specific orbital energies.
