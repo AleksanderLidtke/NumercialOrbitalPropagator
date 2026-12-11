@@ -159,6 +159,11 @@ LEAP_SECOND_MJDS, LEAP_SECOND_VALUES = readLeapSeconds()
 def getTaiMinusUtc(mjdUtc):
     """ Look up TAI-UTC (the accumulated leap seconds) at a UTC epoch.
 
+    Uses the leap-second table read from data/Leap_Second.dat once, when this
+    module is imported (the module-level LEAP_SECOND_MJDS and
+    LEAP_SECOND_VALUES). Re-import the module (or restart the Python session)
+    after updating the file.
+
     Arguments
     ----------
     mjdUtc - float, UTC Modified Julian Date in days. A single float is precise
@@ -327,8 +332,12 @@ def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all')):
 EOP = readFinals2000A()
 
 def interpolateEOP(mjdUtc):
-    """ Linearly interpolate the daily Earth orientation parameters (the global
-    EOP, read from finals2000A.all at import) to a UTC epoch.
+    """ Linearly interpolate the daily Earth orientation parameters to a UTC
+    epoch.
+
+    Uses the EOP read from data/finals2000A.all once, when this module is
+    imported (the module-level EOP). Re-import the module (or restart the
+    Python session) after updating the file.
 
     Arguments
     ----------
@@ -498,6 +507,10 @@ def celestialPoleXYs(t):
     """ CIP coordinates X, Y in the GCRS and the CIO locator s, from the
     IAU 2006/2000A series (IERS Conventions 2010, Section 5.5.4 and tables
     5.2a, 5.2b, 5.2d). Doesn't include the observed corrections dX, dY.
+
+    Uses the series read from data/tab5.2a.txt, tab5.2b.txt and tab5.2d.txt
+    once, when this module is imported (the module-level SERIES_X, SERIES_Y
+    and SERIES_S).
 
     Arguments
     ----------
