@@ -6,5 +6,5 @@ matplotlib
 
 # TEMPORARY - still imported, to be removed (see TODOs in NumericalPropagator.py):
 #   scipy    - removed in step 3, when the geopotential is rewritten.
-#   astropy  - removed in step 2, replaced by an Earth Rotation Angle rotation.
-# Until step 2 is done, NumericalPropagator.py needs astropy installed.
+# astropy is no longer needed: frames.py implements the GCRS <-> ITRS
+# transformation using the IERS data files in data/.

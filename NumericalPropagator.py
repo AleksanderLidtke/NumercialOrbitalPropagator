@@ -10,15 +10,17 @@ Created on Sat Feb 28 22:08:40 2015
 """
 Step 1 - DONE: Python 3.14 modernisation. pytz and pandas removed; Matplotlib
     API updated; EGM96 file parsing made robust.
-Step 2 - TODO: time and reference frames without astropy (Earth Rotation Angle,
-    geocentric latitude, float-seconds time). See calculateGeocentricLatLon.
+Step 2 - DONE: time as float seconds since epoch_0; reference frames without
+    astropy; geocentric latitude. See calculateGeocentricLatLon and frames.py.
 Step 3 - TODO: geopotential acceleration rewrite, which also removes scipy.
     See calculateGravityAcceleration.
 Step 4 - TODO: diagnostics (orbital energy, orbital elements, inclined test
     orbit). See the "COMPUTE DERIVED QUANTITIES" and initial-state cells.
 Step 5 - TODO: atmospheric drag fixes. See calculateDragAcceleration.
-Step 6 - TODO: precession, nutation, polar motion and UT1-UTC. See
-    calculateGeocentricLatLon.
+Step 6 - DONE (together with step 2): full IERS 2010 GCRS <-> ITRS
+    transformation with IAU 2006/2000A precession-nutation, IERS EOP (UT1-UTC,
+    polar motion, dX/dY from data/finals2000A.all) and leap seconds. See
+    frames.py, which documents the data files and how to update them.
 
 Target dependencies: Python standard library, numpy and matplotlib only, so
 that the propagator core can be ported to C/C++ with nothing but <cmath>.
@@ -35,6 +37,7 @@ import numpy
 import matplotlib.pyplot
 
 import nrlmsise_00_header, nrlmsise_00
+import frames
 from utilities import GM, Arrow3D
 
 # TODO(step 3): scipy is only used for scipy.special.legendre in
@@ -43,14 +46,6 @@ from utilities import GM, Arrow3D
 #   Before this change, scipy.special was never imported explicitly. It only
 #   worked because "import scipy.integrate" imports it internally.
 import scipy.special
-
-# TODO(step 2): astropy is only used in calculateGeocentricLatLon for a single
-#   GCRS -> ITRS rotation. Replace it with the Earth Rotation Angle rotation
-#   described there, then delete these imports. Until then, the script needs
-#   astropy installed, even with USE_GEOID = False, because of these imports.
-from astropy import coordinates as coord
-from astropy import units as u
-from astropy.time import Time
 
 #%% Helper functions.
 def readEGM96Coefficients():
@@ -123,12 +118,6 @@ def readEGM96Coefficients():
 #   non-circular. Keep RK4 for now. Later options: an adaptive embedded
 #   Runge-Kutta method such as RKF45 or Dormand-Prince DOP853, which is easy
 #   to port to C, with step-size control based on a position error tolerance.
-# TODO(step 2): pass t as float seconds since epoch_0 instead of a datetime.
-#   This avoids building timedelta objects four times per step (slow, and the
-#   cause of the old datetime/float mixing bug), and it ports directly to a C
-#   double. Convert to a calendar date or Julian date only where it is needed:
-#   the Earth Rotation Angle (step 2) and NRLMSISE day of year and seconds of
-#   day (step 5).
 def RungeKutta4(X, t, dt, rateOfChangeFunction):
     """ Use fourth-order Runge-Kutta numericla integration method to propagate
     a system of differential equations from state X, expressed at time t, by a
@@ -139,7 +128,7 @@ def RungeKutta4(X, t, dt, rateOfChangeFunction):
     ----------
     X - numpy.ndarray of shape (1,6) with three Cartesian positions and three velocities
         in an inertial reference frame in metres and metres per second, respectively.
-    t - datetime, UTC epoch at which state X is defined
+    t - float, time elapsed in seconds since the initial epoch, at which state X is defined.
     dt - float, epoch increment to which the state X is to be propagated in seconds.
     rateOfChangeFunction - function that returns a numpy.ndarray of shape (1,3)
         with three Cartesian components of the acceleration in m/s2 given in an
@@ -153,127 +142,66 @@ def RungeKutta4(X, t, dt, rateOfChangeFunction):
     """
     dxdt = rateOfChangeFunction(X, t)
     k0 = dt*dxdt
-    k1 = dt*rateOfChangeFunction(X+k0/2., t+timedelta(seconds=dt/2.))
-    k2 = dt*rateOfChangeFunction(X+k1/2., t+timedelta(seconds=dt/2.))
-    k3 = dt*rateOfChangeFunction(X+k2, t+timedelta(seconds=dt))
+    k1 = dt*rateOfChangeFunction(X+k0/2., t+dt/2.)
+    k2 = dt*rateOfChangeFunction(X+k1/2., t+dt/2.)
+    k3 = dt*rateOfChangeFunction(X+k2, t+dt)
     return X + (k0+2.*k1+2.*k2+k3)/6.
 
 #%%  PROPAGATION FUNCTIONS.
-def calculateGeocentricLatLon(stateVec, epoch):
-    """ Calculate the geocentric co-latitude (measured from the noth pole not
-    equator), longitude and radius corresponding to the state vector given in
-    inertial frame at a certain epoch.
-    
+def calculateGeocentricLatLon(stateVec, elapsedSecs):
+    """ Calculate the geocentric co-latitude (measured from the north pole, not
+    the equator), longitude and radius corresponding to the state vector given
+    in the inertial frame (GCRS) at a certain epoch.
+
+    The position is rotated from GCRS to the Earth-fixed ITRS with the full
+    IERS 2010 / IAU 2006/2000A transformation (precession, nutation, Earth
+    rotation from UT1, polar motion), see frames.py. Then, in ITRS:
+        lat = atan2(z, sqrt(x^2 + y^2)),  colat = pi/2 - lat,
+        lon = atan2(y, x).
+    atan2 is used instead of asin(z/r), because asin loses precision near the
+    poles (its derivative is infinite there).
+
+    These are GEOCENTRIC (spherical) coordinates, as needed by the spherical-
+    harmonic geopotential. They're not the GEODETIC latitude and altitude of
+    maps, GNSS receivers and atmosphere models such as NRLMSISE-00 (step 5).
+
     Arguments
     ----------
-    stateVec - numpy.ndarray of shape (1,6) with three Cartesian positions and
-        three velocities in an inertial reference frame in metres and metres
-        per second, respectively.
-    epoch - datetime with the UTC epoch corresponding to the stateVect.
-    
+    stateVec - numpy.ndarray of shape (6,) with three Cartesian positions and
+        three velocities in the GCRS in metres and metres per second,
+        respectively.
+    elapsedSecs - float, SI seconds elapsed since the initial propagation
+        epoch, epoch_0 (a global UTC datetime set in the settings cells).
+
     Returns
     ----------
-    3-tuple of floats with geocentric latitude, longitude and radius in radians
-        and distance units of stateVec.
-        
-    References
-    ----------
-    Conversions taken from:
-    http://agamenon.tsc.uah.es/Asignaturas/it/rd/apuntes/RxControl_Manual.pdf
+    3-tuple of floats with geocentric co-latitude and longitude in radians, and
+        radius in the distance units of stateVec.
 
-    TODO(step 2): replace astropy with a simple Earth-rotation transformation.
-    --------------------------------------------------------------------------
-    1) Earth Rotation Angle (IERS Conventions 2010, eq. 5.15):
-           theta = 2*pi*(0.7790572732640 + 1.00273781191135448*Du),
-           Du = JD_UT1 - 2451545.0.
-       Wrap theta to [0, 2*pi). Use UT1 = UTC, which is good to within 0.9 s.
-       Get the Julian date from a datetime using only the standard library:
-           JD = 2451545.0 + (epoch - J2000).total_seconds()/86400,
-           J2000 = datetime(2000, 1, 1, 12, tzinfo=timezone.utc).
-       This ignores leap seconds, which is fine at this level of accuracy.
-       To avoid losing precision in theta, split Du into whole days and the
-       fraction of a day, because 1.0027... * Du is large.
-       Check: compare theta with a published GMST value for a known epoch
-       (e.g. the GMST worked example in Vallado, "Fundamentals of
-       Astrodynamics and Applications", Chapter 3). GMST - ERA is the
-       precession in right ascension accumulated since J2000 (~46 arcsec/yr,
-       i.e. ~0.33 deg in 2026), so expect agreement only to that level.
-    2) Rotate the inertial position into the Earth-fixed frame:
-           r_ecef = R3(theta) @ r_eci,
-           R3(theta) = [[ cos, sin, 0],
-                        [-sin, cos, 0],
-                        [   0,   0, 1]]
-       The acceleration goes back the other way: a_eci = R3(theta).T @ a_ecef.
-       This function should therefore also return theta, or the matrix, so
-       that calculateGravityAcceleration can rotate the acceleration back
-       (step 3). The same matrix is needed for drag (step 5).
-    3) Geocentric latitude, longitude and radius from r_ecef = (x, y, z):
-           r = |r_ecef|,  lat = asin(z/r),  lon = atan2(y, x),
-           colat = pi/2 - lat.
-       BUG in the current code: astropy's EarthLocation.lat is GEODETIC
-       latitude (WGS-84 ellipsoid), not geocentric. The geopotential expansion
-       needs GEOCENTRIC (spherical) co-latitude. The two differ by up to
-       ~0.19 deg at mid-latitudes.
-    4) For drag (step 5), NRLMSISE-00 needs GEODETIC latitude and altitude
-       above the WGS-84 ellipsoid (a = 6378137 m, f = 1/298.257223563). Add a
-       small ECEF -> geodetic function: Bowring's method, or the simple
-       iterative ECEF -> lat/lon algorithm in Vallado, Chapter 3. Both use
-       only sqrt, atan2,
-       sin and cos.
-    5) Check: an ECI -> ECEF -> ECI round trip must give back the input to
-       ~1e-9 m. For a point fixed on the Earth, the ECI position must rotate
-       once every sidereal day (86164.0905 s).
-
-    TODO(step 6): precession, nutation and polar motion.
-    -----------------------------------------------------
-    The rotation from step 2 makes the propagation frame effectively CIRS
-    (the Celestial Intermediate Reference System, similar to true-of-date),
-    NOT GCRS/J2000. The Earth's pole (the z-axis of the geopotential) is
-    tilted from the J2000 z-axis by precession (~20 arcsec/yr in declination,
-    so ~0.15 deg by the 2020s) plus nutation (~9 arcsec in obliquity and
-    ~17 arcsec in longitude). Errors this
-    small are fine for experimenting. They matter when comparing with
-    external ephemerides given in J2000/GCRS, or when adding Sun and Moon
-    gravity (whose positions are usually given in J2000). The full chain is
-           r_ITRS = W(t) @ R(t) @ Q(t) @ r_GCRS,
-    where Q is precession and nutation, R is Earth rotation and W is polar
-    motion. Options, from simplest to most accurate:
-       a) IAU-76 precession (three angles zeta, z, theta as cubic polynomials
-          in Julian centuries of TT) + IAU-1980 nutation (106-term series;
-          or truncate to the largest ~10 terms at the 0.1 arcsec level)
-          + GMST82 + equation of the equinoxes (the "FK5 reduction" in
-          Vallado, Chapter 3). All tables port easily to C as static const
-          arrays.
-       b) IAU 2006 precession + IAU 2000B nutation (77 lunisolar terms),
-          CIO-based, using the X, Y, s formulation. IERS Conventions 2010,
-          Chapter 5. SOFA's C code (iauPnm06a, iauXys06a) is a good
-          reference for the expected numbers.
-    Also needed for full accuracy: UT1-UTC and polar motion (xp, yp) from IERS
-    Bulletin A/B files (finals2000A.all), and TT = TAI + 32.184 s with a small
-    leap-second table. Polar motion is ~0.3 arcsec, about 10 m at the surface,
-    and can stay at zero for a long time.
+    TODO(step 3): the gravity acceleration computed in ITRS has to be rotated
+        back to GCRS with the transpose of the same matrix:
+            M = frames.gcrsToItrsMatrix(epoch_0, elapsedSecs)
+            a_gcrs = M.T @ a_itrs
+        (M is cached, so calling gcrsToItrsMatrix again with the same
+        arguments is cheap.) The Cunningham V/W recursion needs r_itrs itself,
+        not colat/lon, so it may be simpler to call M @ stateVec[:3] directly
+        in calculateGravityAcceleration.
+    TODO(step 5): NRLMSISE-00 needs GEODETIC latitude and altitude above the
+        WGS-84 ellipsoid (a = 6378137 m, f = 1/298.257223563). Add a small
+        ITRS -> geodetic function: Bowring's method, or the iterative
+        ECEF -> lat/lon algorithm in Vallado, Chapter 3. Both use only sqrt,
+        atan2, sin and cos.
     """
-    # Get the state vector and epoch in astropy's formats.
-    epochAstro = Time(epoch, scale='utc', format='datetime')
-    stateVecAstro = coord.CartesianRepresentation(x=stateVec[0], y=stateVec[1],
-                                             z=stateVec[2], unit=u.m)
-    
-    # Convert from the inertial reference frame (assume GCRS, which is practically
-    # the same as J2000) to Earth-fixed ITRS.
-    stateVec_GCRS = coord.GCRS(stateVecAstro, obstime=epochAstro)
+    rotationMatrix = frames.gcrsToItrsMatrix(epoch_0, elapsedSecs) # GCRS -> ITRS.
+    x, y, z = rotationMatrix @ stateVec[:3] # Earth-fixed position.
 
-    stateVec_ITRS = stateVec_GCRS.transform_to(coord.ITRS(obstime=epochAstro))
+    r = math.sqrt(x*x + y*y + z*z) # Same as the norm of the GCRS position: rotations preserve length.
+    colat = math.pi/2.0 - math.atan2(z, math.sqrt(x*x + y*y))
+    lon = math.atan2(y, x)
 
-    loc = coord.EarthLocation.from_geocentric(*stateVec_ITRS.cartesian.xyz, unit=u.m)
-
-    # Compute the gravity acceleration in Earth-fixed frame.
-    r = numpy.linalg.norm(stateVec[:3])
-    colat = math.pi/2.0 - loc.lat.to_value(u.rad)
-    lon = loc.lon.to_value(u.rad)
-    
     return colat, lon, r
 
-def calculateDragAcceleration(stateVec, epoch, satMass):
+def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
     """ Calculate the acceleration due to atmospheric drag acting on the
     satellite at a given state (3 positions and 3 velocities) and epoch.
     Use NRLMSISE2000 atmospheric model with globally defined solar activity
@@ -287,9 +215,9 @@ def calculateDragAcceleration(stateVec, epoch, satMass):
     ----------
     numpy.ndarray of shape (1,6) with three Cartesian positions and three
         velocities in an inertial reference frame in metres and metres per
-            second, respectively.
-    epoch - datetime corresponding to the UTC epoch at which the rate of change
-        is to be computed.
+        second, respectively.
+    elapsedSecs - float corresponding to the seconds elapsed since initial
+        propagation epoch at which the rate of change is to be computed.
     
     Returns
     ----------
@@ -301,7 +229,8 @@ def calculateDragAcceleration(stateVec, epoch, satMass):
     BUG 1 - altitude: alt=norm(r)/1000 is the geocentric RADIUS (~6878 km), not
         the altitude (~500 km). NRLMSISE-00 then returns almost no density.
         Use the geodetic altitude above WGS-84 from the ECEF -> geodetic
-        function (step 2, note 4). The quick fix is the altitude above a
+        function (see TODO(step 5) in calculateGeocentricLatLon). The quick
+        fix is the altitude above a
         spherical Earth, norm(r) - EarthRadius.
     BUG 2 - units: output d[5] is in g/cm^3 when flags.switches[0] == 0.
         Since 1 g/cm^3 = 1000 kg/m^3, the conversion is *1000, not /1000.
@@ -320,15 +249,26 @@ def calculateDragAcceleration(stateVec, epoch, satMass):
         whatever the direction of motion. The drag acceleration is
             a_drag = -0.5 * rho * (Cd*A/m) * |v_rel| * v_rel,
         with the velocity relative to the co-rotating atmosphere:
-            v_rel = v - omega_E x r,  omega_E = [0, 0, 7.292115e-5] rad/s.
-        (In the CIRS-like frame from step 2 the Earth's rotation axis is the
-        frame z-axis, so this is exact at that level. Wind models are
-        ignored.)
+            v_rel = v - omega_E x r,  |omega_E| = 7.292115e-5 rad/s.
+        The propagation frame is now GCRS, where the Earth's rotation axis
+        (the CIP) is NOT the z-axis: it's tilted by precession-nutation, by
+        ~0.15 deg in the 2020s. Either compute v_rel in ITRS, where omega_E is
+        along z to well within polar motion:
+            v_rel_itrs = M @ v - [0, 0, omega_E] x (M @ r),
+            M = frames.gcrsToItrsMatrix(epoch_0, elapsedSecs),
+        then rotate the drag acceleration back with M.T. Or use
+        omega_E_gcrs = M.T @ [0, 0, omega_E] in GCRS. The 0.15 deg tilt
+        changes v_rel by only ~1 m/s, but it costs nothing to get right.
+        Wind models are ignored.
     Missing inputs (fill them from epoch and the ECEF state):
-        - doy (day of year) and sec (UT seconds of day) from the epoch,
-          e.g. epoch.timetuple().tm_yday and the time of day in seconds.
+        - doy (day of year) and sec (UT seconds of day) from the epoch. The
+          function now gets elapsedSecs, so get UTC from
+          frames.getTimeScales(epoch_0, elapsedSecs)['UTC'], which is a
+          (MJD, seconds of day) pair and handles leap seconds. Then the day
+          of year is the MJD minus the MJD of 1 January of that year, + 1.
         - g_lat and g_long: GEODETIC latitude and longitude in DEGREES
-          (step 2, note 4). The model expects longitude in degrees, either
+          (see calculateGeocentricLatLon). The model expects longitude in
+          degrees, either
           -180..180 or 0..360.
         - lst: lstCalc() computes lst = sec/3600 + g_long/15 hours. That's
           correct only once sec and g_long are filled in; with zeros it gives
@@ -364,7 +304,7 @@ def calculateDragAcceleration(stateVec, epoch, satMass):
     dragForce = -0.5*atmosphericDensity*dragArea*Cd* numpy.power(stateVec[3:],2) # Drag foce in Newtons.
     return dragForce/satMass
 
-def calculateGravityAcceleration(stateVec, epoch, useGeoid):
+def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
     """ Calculate the acceleration due to gravtiy acting on the satellite at
     a given state (3 positions and 3 velocities). Ignore satellite's mass,
     i.e. use a restricted two-body problem.
@@ -374,8 +314,8 @@ def calculateGravityAcceleration(stateVec, epoch, useGeoid):
     numpy.ndarray of shape (1,6) with three Cartesian positions and three
         velocities in an inertial reference frame in metres and metres per
             second, respectively.
-    epoch - datetime corresponding to the UTC epoch at which the rate of change
-        is to be computed.
+    elapsedSecs - float corresponding to the seconds elapsed since initial
+        propagation epoch at which the rate of change is to be computed.
     useGeoid - bool, whether to compute the gravity by using EGM geopotential
         expansion (True) or a restricted two-body problem (False).
     
@@ -412,7 +352,8 @@ def calculateGravityAcceleration(stateVec, epoch, useGeoid):
     BUG 4 - frames: U is a function of Earth-fixed coordinates, but the
         direction is taken from the INERTIAL stateVec (old TODO below). The
         gradient must be computed in ECEF and rotated to ECI:
-        a_eci = R3(theta).T @ a_ecef (step 2).
+        a_gcrs = M.T @ a_itrs, with M = frames.gcrsToItrsMatrix(epoch_0,
+        elapsedSecs) (see calculateGeocentricLatLon).
     BUG 5 - equator special case: "abs(colatitude-math.pi/2. <= 1E-16)" takes
         abs() of a BOOLEAN (bracket in the wrong place). The second clause,
         abs(colatitude-3*math.pi/2. <= 1E-16), is True for every colatitude in
@@ -456,7 +397,7 @@ def calculateGravityAcceleration(stateVec, epoch, useGeoid):
     """
     if useGeoid:
         " Compute geocentric co-latitude, longitude & radius. "
-        colatitude,longitude,r = calculateGeocentricLatLon(stateVec, epoch)
+        colatitude,longitude,r = calculateGeocentricLatLon(stateVec, elapsedSecs)
 
         " Find the gravitational potential at the desired point. "
         # See Eq. 1 in Cunningham (1996) for the general form of the geopotential expansion.
@@ -486,25 +427,29 @@ def calculateGravityAcceleration(stateVec, epoch, useGeoid):
 
     return gravityAcceleration
     
-def computeRateOfChangeOfState(stateVector, epoch):
+def computeRateOfChangeOfState(stateVector, elapsedSecs):
     """ Compute the rate of change of the state vector.
     
     Arguments
     ----------
     stateVector - numpy.ndarray of shape (1,6) with three Cartesian positions
         and three velocities given in an inertial frame of reference.
-    epoch - detetime corresponding to the UTC epoch at which the rate of change
-        is to be computed.
+    elapsedSecs - float corresponding to the seconds elapsed since initial
+        propagation epoch at which the rate of change is to be computed.
         
     Returns
     ----------
     numpy.ndarray of shape (1,6) with the rates of change of position and velocity
         in the same inertial frame as the one in which stateVector was given.
     """
-    gravityAcceleration = calculateGravityAcceleration(stateVector, epoch, USE_GEOID) # A vector of the gravity force from EGM96 model.
+    # A vector of the gravity force from EGM96 model.
+    gravityAcceleration = calculateGravityAcceleration(stateVector, elapsedSecs,
+                                                       USE_GEOID)
 
     if USE_DRAG:
-        dragAcceleration = calculateDragAcceleration(stateVector, epoch, satelliteMass) #  A vector of the drag computed with NRLMSISE-00.
+        # A vector of the drag computed with NRLMSISE-00.
+        dragAcceleration = calculateDragAcceleration(stateVector, elapsedSecs,
+                                                     satelliteMass)
     else:
         dragAcceleration = [0.,0.,0.]
     
@@ -611,13 +556,10 @@ NO_ORBITS = 50 # For how many orbits to propagate.
 
 # Epochs from epoch_0 to epoch_0 + NO_ORBITS*initialOrbitalPeriod (inclusive)
 # every INTEGRATION_TIME_STEP_S. This replaces pandas.date_range.
-# TODO(step 2): store the times as float seconds since epoch_0, i.e.
-#   i*INTEGRATION_TIME_STEP_S for i in range(numberOfSteps+1), and pass
-#   those to RungeKutta4.
-#   Keep this datetime list only for plotting, if at all.
 numberOfSteps = int(NO_ORBITS*initialOrbitalPeriod // INTEGRATION_TIME_STEP_S)
-epochsOfInterest = [epoch_0 + timedelta(seconds=i*INTEGRATION_TIME_STEP_S)
-                    for i in range(numberOfSteps+1)]
+epochsOfInterest = numpy.array([epoch_0 + timedelta(seconds=i*INTEGRATION_TIME_STEP_S)
+                                for i in range(numberOfSteps+1)])
+elapsedSecsOfInterest = numpy.array([t.total_seconds() for t in epochsOfInterest - epoch_0])
 
 propagatedStates = numpy.zeros( (len(epochsOfInterest),6) ) # State vectors at the  epochs of interest.
 propagatedStates2Body = numpy.zeros( (len(epochsOfInterest),6) ) # W/o geoid, i.e. two-body acceleration for comparison.
@@ -625,7 +567,7 @@ propagatedStates2Body = numpy.zeros( (len(epochsOfInterest),6) ) # W/o geoid, i.
 " Actual numerical propagation main loop. "
 propagatedStates[0,:] = state_0 # Apply the initial condition.
 for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desired epochs statring from state_0.
-    propagatedStates[i,:] = RungeKutta4(propagatedStates[i-1], epochsOfInterest[i-1],
+    propagatedStates[i,:] = RungeKutta4(propagatedStates[i-1], elapsedSecsOfInterest[i-1],
                                         INTEGRATION_TIME_STEP_S, computeRateOfChangeOfState)
     #TODO check if altitude isn't too low during propagation.
 
@@ -638,7 +580,7 @@ for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desir
 USE_GEOID = False
 propagatedStates2Body[0,:] = state_0 # Apply the initial condition.
 for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desired epochs statring from state_0.
-    propagatedStates2Body[i,:] = RungeKutta4(propagatedStates2Body[i-1], epochsOfInterest[i-1],
+    propagatedStates2Body[i,:] = RungeKutta4(propagatedStates2Body[i-1], elapsedSecsOfInterest[i-1],
                                         INTEGRATION_TIME_STEP_S, computeRateOfChangeOfState)
 
 #TODO the object never drifts in RAAN, so there is a problem somewhere.... all(propagatedStates[:,1]==0.0) all(propagatedStates[:,4]==0.0)
