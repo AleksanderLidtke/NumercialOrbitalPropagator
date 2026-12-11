@@ -34,10 +34,16 @@ Run it from the repository folder (`EGM96coefficients` is opened with a relative
   transformation (IAU 2006/2000A, EOP, polar motion) in `frames.py`, not a simplified rotation.
 - **Data are read from files, not invented:** outside the data's coverage, functions raise a clear error
   instead of assuming values.
+- **Data updates are manual:** `python3 updateData.py [FILE ...] [--dest DIR]` downloads, checks each file
+  with the project's own readers (plus strict structure and key-value checks of the leap seconds, done in
+  `updateData.py` only) and replaces it only if it passes and its measured data end strictly later (EOP:
+  last 'I' day; space weather: last OBS day; leap seconds: expiry date), so same-day revisions of
+  predictions are discarded. Never run automatically, so every data change is a deliberate, reviewable
+  git diff. No backups: git is the undo (`git checkout data/<file>`).
 - **Gravity field:** `EGM96coefficients` is fully normalised and truncated at degree 305 (order 264),
   so keep `maxDegree` <= 304.
 
-## Data files (`data/`, committed)
+## Data files (`data/`, committed; refresh with `updateData.py`)
 | File | Content | Coverage when downloaded (2026-12-11) | Update from |
 |---|---|---|---|
 | `finals2000A.all` | IERS EOP | 1973-01-02 to 2027-12-17 (predictions after 2026-12-10) | https://datacenter.iers.org/data/9/finals2000A.all |
