@@ -4,9 +4,10 @@ Created on Sat Feb 28 22:08:40 2015
 
 @author: alek
 
-===============================================================================
-    ROADMAP (December 2026). Search for "TODO(step N)" to find the notes.
-===============================================================================
+"""
+
+#%% ROADMAP (December 2026). Search for "TODO(step N)" to find the notes.
+"""
 Step 1 - DONE: Python 3.14 modernisation. pytz and pandas removed; Matplotlib
     API updated; EGM96 file parsing made robust.
 Step 2 - TODO: time and reference frames without astropy (Earth Rotation Angle,
@@ -51,6 +52,7 @@ from astropy import coordinates as coord
 from astropy import units as u
 from astropy.time import Time
 
+#%% Helper functions.
 def readEGM96Coefficients():
     """ Read the EGM96 gravitational field model coefficients from EGM96coefficients
     file and parse them to be used with computeGravitationalPotential functions.
@@ -156,11 +158,7 @@ def RungeKutta4(X, t, dt, rateOfChangeFunction):
     k3 = dt*rateOfChangeFunction(X+k2, t+timedelta(seconds=dt))
     return X + (k0+2.*k1+2.*k2+k3)/6.
 
-"""
-===============================================================================
-    PROPAGATION FUNCTIONS.
-===============================================================================
-"""
+#%%  PROPAGATION FUNCTIONS.
 def calculateGeocentricLatLon(stateVec, epoch):
     """ Calculate the geocentric co-latitude (measured from the noth pole not
     equator), longitude and radius corresponding to the state vector given in
