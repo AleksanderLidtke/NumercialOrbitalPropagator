@@ -12,15 +12,27 @@ from mpl_toolkits.mplot3d import proj3d
 GM = 3986004.415E8 # Earth's gravity constant from EGM96, m**3/s**2.
 
 class Arrow3D(FancyArrowPatch):
+    """ A FancyArrowPatch (2D arrow) drawn between two points in 3D axes.
+
+    Since Matplotlib 3.5, the renderer no longer carries the 3D projection
+    matrix (the old renderer.M). Instead, 3D axes call do_3d_projection() on
+    each artist before drawing, and the projection matrix is axes.M.
+
+    Arguments
+    ----------
+    xs, ys, zs - 2-element sequences with the start and end coordinates of
+        the arrow, in data units.
+    *args, **kwargs - passed on to FancyArrowPatch (arrowstyle, color etc.).
+    """
     def __init__(self, xs, ys, zs, *args, **kwargs):
-        FancyArrowPatch.__init__(self, (0,0), (0,0), *args, **kwargs)
+        super().__init__((0,0), (0,0), *args, **kwargs)
         self._verts3d = xs, ys, zs
 
-    def draw(self, renderer):
+    def do_3d_projection(self, renderer=None):
         xs3d, ys3d, zs3d = self._verts3d
-        xs, ys, zs = proj3d.proj_transform(xs3d, ys3d, zs3d, renderer.M)
+        xs, ys, zs = proj3d.proj_transform(xs3d, ys3d, zs3d, self.axes.M)
         self.set_positions((xs[0],ys[0]),(xs[1],ys[1]))
-        FancyArrowPatch.draw(self, renderer)
+        return numpy.min(zs) # Depth used by Matplotlib to order the artists.
 
 def inertialToVNC(position, velocity):
     """ Convert position and corresponding velocity in an inertial frame of reference (TEME, ECI or similar) to 
@@ -88,7 +100,9 @@ def getCovarianceEllipsePoints(covarianceMatrix, noPoints=100):
     @return (x,y,z) - 3-tuple of points lying on the ellispe, all of length noPoints, in numpy.array format. z has default value of 0 througout"""
     angles=numpy.linspace(0., 2*math.pi, noPoints) # Angles around a circle.
     
-    eigenValuesTEMP, eigenVectors = numpy.linalg.eig (covarianceMatrix ) # Compute eigen-stuff
+    # Covariance matrices are symmetric, so use eigh. In NumPy 2.x, the general
+    # eig returns complex arrays even when all the eigenvalues are real.
+    eigenValuesTEMP, eigenVectors = numpy.linalg.eigh(covarianceMatrix) # Compute eigen-stuff
     eigenValues=numpy.array([ [eigenValuesTEMP[0],0.],[0.,eigenValuesTEMP[1]]])
     xy = numpy.hstack( (numpy.cos(angles.reshape(-1,1)),numpy.sin(angles.reshape(-1,1))) ).dot( numpy.sqrt(eigenValues) ).dot(eigenVectors.T)
     x = xy[:,0]
@@ -112,7 +126,7 @@ def plotCovarianceEllipsoid(covarianceMatrix, centreLocation=numpy.array([0.,0.,
     
     if axes3d is None: # Create a figure if neccesarry and ge the axes.
         fig3dCovarianceEllipsoid=matplotlib.pyplot.figure()
-        axes3d=fig3dCovarianceEllipsoid.gca(projection='3d')
+        axes3d=fig3dCovarianceEllipsoid.add_subplot(projection='3d') # gca(projection=...) was removed in Matplotlib 3.6.
         
     U, s, rotation = numpy.linalg.svd(covarianceMatrix)
     radii = numpy.sqrt(s)

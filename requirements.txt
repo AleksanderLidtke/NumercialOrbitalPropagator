@@ -1,0 +1,10 @@
+# Target dependencies (Python >= 3.14). The aim is for the propagator core to
+# need only the standard library and numpy, so that it can be ported to C/C++
+# easily. matplotlib is used only for plotting.
+numpy
+matplotlib
+
+# TEMPORARY - still imported, to be removed (see TODOs in NumericalPropagator.py):
+#   scipy    - removed in step 3, when the geopotential is rewritten.
+#   astropy  - removed in step 2, replaced by an Earth Rotation Angle rotation.
+# Until step 2 is done, NumericalPropagator.py needs astropy installed.

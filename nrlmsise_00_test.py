@@ -84,75 +84,75 @@ for i in range(15, 17):
     gtd7(Input[i], flags, output[i])
 
 #/* output type 1 */
+# print(..., end="") reproduces the printf() layout of the C test program, so the
+# output can be compared line by line with the C reference output.
 for i in range(17):
-    print '\n'
+    print('\n', end="")
     for j in range(9):
-        print'%E ' % output[i].d[j]
-    print '%E ' % output[i].t[0]
-    print '%E ' % output[i].t[1]
+        print('%E ' % output[i].d[j], end="")
+    print('%E ' % output[i].t[0], end="")
+    print('%E ' % output[i].t[1], end="")
     #/* DL omitted */
 
 #/* output type 2 */
 for i in range(3):
-    print '\n'
-    print "\nDAY   "
+    print('\n', end="")
+    print("\nDAY   ", end="")
     for j in range(5):
-        print "         %3i" % Input[i*5+j].doy
-    print "\nUT    "
+        print("         %3i" % Input[i*5+j].doy, end="")
+    print("\nUT    ", end="")
     for j in range(5):
-        print "       %5.0f" % Input[i*5+j].sec
-    print "\nALT   "
+        print("       %5.0f" % Input[i*5+j].sec, end="")
+    print("\nALT   ", end="")
     for j in range(5):
-        print "        %4.0f" % Input[i*5+j].alt
-    print "\nLAT   "
+        print("        %4.0f" % Input[i*5+j].alt, end="")
+    print("\nLAT   ", end="")
     for j in range(5):
-        print "         %3.0f" % Input[i*5+j].g_lat
-    print "\nLONG  "
+        print("         %3.0f" % Input[i*5+j].g_lat, end="")
+    print("\nLONG  ", end="")
     for j in range(5):
-        print "         %3.0f" % Input[i*5+j].g_long
-    print "\nLST   "
+        print("         %3.0f" % Input[i*5+j].g_long, end="")
+    print("\nLST   ", end="")
     for j in range(5):
-        print "       %5.0f" % Input[i*5+j].lst
-    print "\nF107A "
+        print("       %5.0f" % Input[i*5+j].lst, end="")
+    print("\nF107A ", end="")
     for j in range(5):
-        print "         %3.0f" % Input[i*5+j].f107A
-    print "\nF107  "
+        print("         %3.0f" % Input[i*5+j].f107A, end="")
+    print("\nF107  ", end="")
     for j in range(5):
-        print "         %3.0f" % Input[i*5+j].f107
-
-    print '\n\n'
-    
-    print "\nTINF  "
+        print("         %3.0f" % Input[i*5+j].f107, end="")
+    print('\n\n', end="")
+    print("\nTINF  ", end="")
     for j in range(5):
-        print "     %7.2f" % output[i*5+j].t[0]
-    print "\nTG    "
+        print("     %7.2f" % output[i*5+j].t[0], end="")
+    print("\nTG    ", end="")
     for j in range(5):
-        print "     %7.2f" % output[i*5+j].t[1]
-    print "\nHE    "
+        print("     %7.2f" % output[i*5+j].t[1], end="")
+    print("\nHE    ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[0]
-    print "\nO     "
+        print("   %1.3e" % output[i*5+j].d[0], end="")
+    print("\nO     ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[1]
-    print "\nN2    "
+        print("   %1.3e" % output[i*5+j].d[1], end="")
+    print("\nN2    ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[2]
-    print "\nO2    "
+        print("   %1.3e" % output[i*5+j].d[2], end="")
+    print("\nO2    ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[3]
-    print "\nAR    "
+        print("   %1.3e" % output[i*5+j].d[3], end="")
+    print("\nAR    ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[4]
-    print "\nH     "
+        print("   %1.3e" % output[i*5+j].d[4], end="")
+    print("\nH     ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[6]
-    print "\nN     "
+        print("   %1.3e" % output[i*5+j].d[6], end="")
+    print("\nN     ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[7]
-    print "\nANM   "
+        print("   %1.3e" % output[i*5+j].d[7], end="")
+    print("\nANM   ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[8]
-    print "\nRHO   "
+        print("   %1.3e" % output[i*5+j].d[8], end="")
+    print("\nRHO   ", end="")
     for j in range(5):
-        print "   %1.3e" % output[i*5+j].d[5]
-    print '\n'
+        print("   %1.3e" % output[i*5+j].d[5], end="")
+    print('\n', end="")
