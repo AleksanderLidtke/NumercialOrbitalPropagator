@@ -38,7 +38,8 @@ import matplotlib.pyplot
 
 import nrlmsise_00_header, nrlmsise_00
 import frames
-from utilities import GM, Arrow3D
+from constants import GM, EARTH_EQUATORIAL_RADIUS
+from utilities import Arrow3D
 
 # TODO(step 3): scipy is only used for scipy.special.legendre in
 #   calculateGravityAcceleration, which is the wrong function anyway (see the
@@ -187,7 +188,8 @@ def calculateGeocentricLatLon(stateVec, elapsedSecs):
         not colat/lon, so it may be simpler to call M @ stateVec[:3] directly
         in calculateGravityAcceleration.
     TODO(step 5): NRLMSISE-00 needs GEODETIC latitude and altitude above the
-        WGS-84 ellipsoid (a = 6378137 m, f = 1/298.257223563). Add a small
+        WGS-84 ellipsoid (constants.WGS84_SEMI_MAJOR_AXIS and
+        constants.WGS84_FLATTENING). Add a small
         ITRS -> geodetic function: Bowring's method, or the iterative
         ECEF -> lat/lon algorithm in Vallado, Chapter 3. Both use only sqrt,
         atan2, sin and cos.
@@ -231,7 +233,7 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
         Use the geodetic altitude above WGS-84 from the ECEF -> geodetic
         function (see TODO(step 5) in calculateGeocentricLatLon). The quick
         fix is the altitude above a
-        spherical Earth, norm(r) - EarthRadius.
+        spherical Earth, norm(r) - EARTH_EQUATORIAL_RADIUS.
     BUG 2 - units: output d[5] is in g/cm^3 when flags.switches[0] == 0.
         Since 1 g/cm^3 = 1000 kg/m^3, the conversion is *1000, not /1000.
         Alternatively, set NRLMSISEflags.switches[0] = 1 for SI output
@@ -249,7 +251,8 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
         whatever the direction of motion. The drag acceleration is
             a_drag = -0.5 * rho * (Cd*A/m) * |v_rel| * v_rel,
         with the velocity relative to the co-rotating atmosphere:
-            v_rel = v - omega_E x r,  |omega_E| = 7.292115e-5 rad/s.
+            v_rel = v - omega_E x r,
+        |omega_E| = constants.EARTH_ROTATION_RATE = 7.292115e-5 rad/s.
         The propagation frame is now GCRS, where the Earth's rotation axis
         (the CIP) is NOT the z-axis: it's tilted by precession-nutation, by
         ~0.15 deg in the 2020s. Either compute v_rel in ITRS, where omega_E is
@@ -411,7 +414,7 @@ def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
                 else:
                     temp += legendreCoeffs[order] * math.cos(colatitude) * (Ccoeffs[degree][order]*math.cos( order*longitude ) + Scoeffs[degree][order]*math.sin( order*longitude ))
 
-            gravitationalPotential += math.pow(EarthRadius/r, degree) * temp # Add the contribution from the current degree.
+            gravitationalPotential += math.pow(EARTH_EQUATORIAL_RADIUS/r, degree) * temp # Add the contribution from the current degree.
 
         gravitationalPotential *= GM/r # Final correction (*GM for acceleration, /r to get r^(n+1) in the denominator).
 
@@ -477,7 +480,6 @@ def calculateCircularPeriod(stateVec):
 #%% FORCE MODEL SETTINGS.
 " Gravity model settings. "
 
-EarthRadius = 6378136.3 # Earth's equatorial radius from EGM96, m.
 MAX_DEGREE = 2 # Maximum degree of the geopotential harmocic expansion to use. 0 equates to two-body problem.
 USE_GEOID = True # Whether to account for Earth's geoid (True) or assume two-body problem (False).
 USE_DRAG = False # Whether to account for drag acceleration (True), or ignore it (False).
@@ -519,11 +521,11 @@ dragArea = 5.0 # Area exposed to atmospheric drag, m2.
 #   (With the current radial-only "geopotential", the orbit can't leave the
 #   X-Z plane anyway.) For validating step 3, start from an inclined orbit
 #   using utilities.coe2rv, e.g. a sun-synchronous orbit:
-#       sma = EarthRadius + 700e3, ecc = 0.001, incl = 98.19 deg,
+#       sma = EARTH_EQUATORIAL_RADIUS + 700e3, ecc = 0.001, incl = 98.19 deg,
 #   which should give dRAAN/dt ~ +0.9856 deg/day (360 deg per year).
 #   Note: coe2rv's docstring says km and km/s, but the units follow sma
 #   (GM is in m^3/s^2), so it returns m and m/s when sma is in m.
-state_0 = numpy.array([EarthRadius+500.0e3,0.,0.,0.,0.,0.]) # Initial state vector with Cartesian positions and velocities in m and m/s.
+state_0 = numpy.array([EARTH_EQUATORIAL_RADIUS+500.0e3,0.,0.,0.,0.,0.]) # Initial state vector with Cartesian positions and velocities in m and m/s.
 state_0[5] = numpy.sqrt( GM/numpy.linalg.norm(state_0[:3]) ) # Simple initial condition for test purposes: a circular orbit with velocity pointing along the +Z direction.
 epoch_0 = datetime(2017, 9, 27, 12, 22, 0, 200, tzinfo=timezone.utc) # NB the 7th argument is microseconds, i.e. this is 12:22:00.000200.
 initialOrbitalPeriod = calculateCircularPeriod(state_0) # Orbital period of the initial circular orbit.
@@ -545,7 +547,7 @@ initialOrbitalPeriod = calculateCircularPeriod(state_0) # Orbital period of the 
 #             else:
 #                 temp += legendreCoeffs[order] * math.cos(colatitude) * (Ccoeffs[degree][order]*math.cos( order*longitude ) + Scoeffs[degree][order]*math.sin( order*longitude ))
 #
-#         gravitationalPotential += math.pow(EarthRadius/geocentricRadius, degree) * temp # Add the contribution from the current degree.
+#         gravitationalPotential += math.pow(EARTH_EQUATORIAL_RADIUS/geocentricRadius, degree) * temp # Add the contribution from the current degree.
 #
 # gravitationalPotential *= GM/geocentricRadius # Final correction.
 # gravityAcceleration = gravitationalPotential/geocentricRadius * (-1.*state_0[:3]/numpy.linalg.norm(state_0[:3])) # First divide by the radius to get the acceleration value, then get the direction (towards centre of the Earth).
@@ -615,11 +617,11 @@ for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desir
 #     never normalises coNormalUnit_inertial (line 38). This is harmless
 #     because the cross product of two orthogonal unit vectors is a unit
 #     vector, but it was probably meant to be coNormal.
-altitudes = numpy.linalg.norm(propagatedStates[:,:3], axis=1) - EarthRadius # Altitudes above spherical Earth...
+altitudes = numpy.linalg.norm(propagatedStates[:,:3], axis=1) - EARTH_EQUATORIAL_RADIUS # Altitudes above spherical Earth...
 specificEnergies = [ numpy.linalg.norm(x[3:])*numpy.linalg.norm(x[3:]) -
                     GM*satelliteMass/numpy.linalg.norm(x[:3]) for x in propagatedStates] # ...and corresponding specific orbital energies.
 
-altitudes2Body = numpy.linalg.norm(propagatedStates2Body[:,:3], axis=1) - EarthRadius
+altitudes2Body = numpy.linalg.norm(propagatedStates2Body[:,:3], axis=1) - EARTH_EQUATORIAL_RADIUS
 
 #%% PLOT FORMATTING.
 ticksFontSize = 15
@@ -633,7 +635,7 @@ matplotlib.rc('ytick', labelsize=ticksFontSize)
 fig = matplotlib.pyplot.figure(figsize=(12,8))
 ax = fig.add_subplot(projection='3d') # Axes3D(fig) no longer adds the axes to the figure (Matplotlib >= 3.6).
 ax.view_init(elev=45., azim=45.)
-figRange = 1.5*EarthRadius
+figRange = 1.5*EARTH_EQUATORIAL_RADIUS
 ax.set_xlim([-figRange, figRange])
 ax.set_ylim([-figRange, figRange])
 ax.set_zlim([-figRange, figRange])
@@ -643,15 +645,15 @@ ax.set_aspect('equal') # Supported for 3D axes since Matplotlib 3.6.
 N_POINTS = 20 # Number of lattitudes and longitudes used to plot the geoid.
 latitudes = numpy.linspace(0, math.pi, N_POINTS) # Geocentric latitudes and longitudes where the geoid will be visualised.
 longitudes = numpy.linspace(0, 2*math.pi, N_POINTS)
-Xs = EarthRadius * numpy.outer(numpy.cos(latitudes), numpy.sin(longitudes))
-Ys = EarthRadius * numpy.outer(numpy.sin(latitudes), numpy.sin(longitudes))
-Zs = EarthRadius * numpy.outer(numpy.ones(latitudes.size), numpy.cos(longitudes))
+Xs = EARTH_EQUATORIAL_RADIUS * numpy.outer(numpy.cos(latitudes), numpy.sin(longitudes))
+Ys = EARTH_EQUATORIAL_RADIUS * numpy.outer(numpy.sin(latitudes), numpy.sin(longitudes))
+Zs = EARTH_EQUATORIAL_RADIUS * numpy.outer(numpy.ones(latitudes.size), numpy.cos(longitudes))
 earthSurface = ax.plot_surface(Xs, Ys, Zs, rstride=1, cstride=1, linewidth=0,
                                antialiased=False, shade=False, alpha=0.5)
 
-xArrow = Arrow3D([0, 1.5*EarthRadius],[0, 0],[0, 0], mutation_scale=20, lw=1, arrowstyle='-|>', color='r')
-yArrow = Arrow3D([0, 0],[0, 1.5*EarthRadius],[0, 0], mutation_scale=20, lw=1, arrowstyle='-|>', color='g')
-zArrow = Arrow3D([0, 0],[0, 0],[0, 1.5*EarthRadius], mutation_scale=20, lw=1, arrowstyle='-|>', color='b')
+xArrow = Arrow3D([0, 1.5*EARTH_EQUATORIAL_RADIUS],[0, 0],[0, 0], mutation_scale=20, lw=1, arrowstyle='-|>', color='r')
+yArrow = Arrow3D([0, 0],[0, 1.5*EARTH_EQUATORIAL_RADIUS],[0, 0], mutation_scale=20, lw=1, arrowstyle='-|>', color='g')
+zArrow = Arrow3D([0, 0],[0, 0],[0, 1.5*EARTH_EQUATORIAL_RADIUS], mutation_scale=20, lw=1, arrowstyle='-|>', color='b')
 ax.add_artist(xArrow)
 ax.add_artist(yArrow)
 ax.add_artist(zArrow)

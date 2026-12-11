@@ -61,21 +61,12 @@ import functools
 import math
 import os
 import re
-from datetime import datetime, timezone
 
 import numpy
 
-" Constants. "
-ARCSEC_TO_RAD = math.pi/(180.0*3600.0)
-MICROARCSEC_TO_RAD = 1e-6*ARCSEC_TO_RAD
-MILLIARCSEC_TO_RAD = 1e-3*ARCSEC_TO_RAD
-SECONDS_PER_DAY = 86400.0
-MJD_J2000 = 51544.5 # Modified Julian Date of J2000.0 (2000-01-01 12:00 TT).
-DAYS_PER_JULIAN_CENTURY = 36525.0
-TT_MINUS_TAI = 32.184 # s, exact by definition.
-MJD_EPOCH = datetime(1858, 11, 17, tzinfo=timezone.utc) # MJD 0.0.
-
-DATA_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+from constants import (ARCSEC_TO_RAD, MILLIARCSEC_TO_RAD, MICROARCSEC_TO_RAD,
+                       ARCSEC_PER_TURN, SECONDS_PER_DAY, DAYS_PER_JULIAN_CENTURY,
+                       MJD_J2000, MJD_EPOCH, TT_MINUS_TAI, DATA_DIRECTORY)
 
 #%% ROTATION MATRICES.
 # Passive rotations (they rotate the coordinate frame, not the vector), the same
@@ -312,14 +303,13 @@ def fundamentalArguments(t):
     numpy.ndarray of shape (14,) with the arguments in radians.
     """
     t2 = t*t; t3 = t2*t; t4 = t3*t
-    TURN_ARCSEC = 1296000.0 # 360 deg in arcseconds.
     # Delaunay arguments in arcseconds (eq. 5.43), reduced modulo 360 deg first
     # to keep precision.
-    l   = math.fmod(485868.249036  + 1717915923.2178*t + 31.8792*t2 + 0.051635*t3 - 0.00024470*t4, TURN_ARCSEC)
-    lp  = math.fmod(1287104.793048 +  129596581.0481*t -  0.5532*t2 + 0.000136*t3 - 0.00001149*t4, TURN_ARCSEC)
-    F   = math.fmod(335779.526232  + 1739527262.8478*t - 12.7512*t2 - 0.001037*t3 + 0.00000417*t4, TURN_ARCSEC)
-    D   = math.fmod(1072260.703692 + 1602961601.2090*t -  6.3706*t2 + 0.006593*t3 - 0.00003169*t4, TURN_ARCSEC)
-    Om  = math.fmod(450160.398036  -    6962890.5431*t +  7.4722*t2 + 0.007702*t3 - 0.00005939*t4, TURN_ARCSEC)
+    l   = math.fmod(485868.249036  + 1717915923.2178*t + 31.8792*t2 + 0.051635*t3 - 0.00024470*t4, ARCSEC_PER_TURN)
+    lp  = math.fmod(1287104.793048 +  129596581.0481*t -  0.5532*t2 + 0.000136*t3 - 0.00001149*t4, ARCSEC_PER_TURN)
+    F   = math.fmod(335779.526232  + 1739527262.8478*t - 12.7512*t2 - 0.001037*t3 + 0.00000417*t4, ARCSEC_PER_TURN)
+    D   = math.fmod(1072260.703692 + 1602961601.2090*t -  6.3706*t2 + 0.006593*t3 - 0.00003169*t4, ARCSEC_PER_TURN)
+    Om  = math.fmod(450160.398036  -    6962890.5431*t +  7.4722*t2 + 0.007702*t3 - 0.00005939*t4, ARCSEC_PER_TURN)
     # Planetary arguments in radians (eq. 5.44).
     L_Me = 4.402608842 + 2608.7903141574*t
     L_Ve = 3.176146697 + 1021.3285546211*t

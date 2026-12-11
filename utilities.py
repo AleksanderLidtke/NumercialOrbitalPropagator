@@ -9,7 +9,7 @@ import numpy, math, matplotlib.pyplot
 from matplotlib.patches import FancyArrowPatch
 from mpl_toolkits.mplot3d import proj3d
 
-GM = 3986004.415E8 # Earth's gravity constant from EGM96, m**3/s**2.
+from constants import GM
 
 class Arrow3D(FancyArrowPatch):
     """ A FancyArrowPatch (2D arrow) drawn between two points in 3D axes.

@@ -27,6 +27,7 @@ these IERS files from `data/`:
 ## Usage
 `NumericalPropagator.py` is a script split into `#%%` cells (Spyder, VS Code, or plain
 `python NumericalPropagator.py`). The force model and propagation settings are at the top of the cells.
+Physical constants, unit conversions and time definitions are in `constants.py`.
 
 ## Status
 Work in progress. The geopotential (non-central gravity) acceleration and the drag model don't work

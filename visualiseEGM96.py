@@ -18,6 +18,8 @@ import math
 import numpy
 import matplotlib.pyplot, matplotlib.cm
 
+from constants import GM, EARTH_EQUATORIAL_RADIUS as a # a: EGM96 reference radius, m.
+
 # TODO(step 3): this script has the same geopotential bugs as
 #   NumericalPropagator.calculateGravityAcceleration (wrong use of
 #   scipy.special.legendre, normalisation, an unnecessary "equator" special
@@ -45,12 +47,10 @@ import scipy.special
     PROBLEM SETUP.
 ===============================================================================
 """
-GM = 3986004.415E8 # Earth's gravity-mass constant from EGM96, m**3/s**2.
-a = 6378136.3 # Equatorial scale factor from EGM96, m.
 N_POINTS = 50 # Number of lattitudes and longitudes used to plot the geoid.
 latitudes = numpy.linspace(0, 2*numpy.pi, N_POINTS) # Geocentric latitudes and longitudes where the geoid will be visualised.
 longitudes = numpy.linspace(0, numpy.pi, N_POINTS)
-radius = 6378136.3 # Radius at which the equipotential will be computed, m.
+radius = a # Radius at which the equipotential will be computed, m.
 MAX_DEGREE = 2 # Maximum degree of the geopotential to visualise.
 
 " Read the coefficients. "
