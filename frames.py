@@ -57,6 +57,7 @@ Created on Fri Dec 11 2026
 """
 
 import bisect
+import datetime
 import functools
 import math
 import os
@@ -156,11 +157,11 @@ def readLeapSeconds(fileName=os.path.join(DATA_DIRECTORY, 'Leap_Second.dat')):
 
 LEAP_SECOND_MJDS, LEAP_SECOND_VALUES = readLeapSeconds()
 
-def getTaiMinusUtc(mjdUtc):
+def getTaiMinusUtc(mjdUtc, leapSeconds=None):
     """ Look up TAI-UTC (the accumulated leap seconds) at a UTC epoch.
 
-    Uses the leap-second table read from data/Leap_Second.dat once, when this
-    module is imported (the module-level LEAP_SECOND_MJDS and
+    By default, uses the leap-second table read from data/Leap_Second.dat once,
+    when this module is imported (the module-level LEAP_SECOND_MJDS and
     LEAP_SECOND_VALUES). Re-import the module (or restart the Python session)
     after updating the file.
 
@@ -169,6 +170,9 @@ def getTaiMinusUtc(mjdUtc):
     mjdUtc - float, UTC Modified Julian Date in days. A single float is precise
         enough here, because TAI-UTC only changes at 0h UTC on the dates
         listed in the table.
+    leapSeconds - 2-tuple of lists of floats (MJDs in days, TAI-UTC in s), as
+        returned by readLeapSeconds, or None (default) for the table loaded at
+        import. Used by updateData.py to check a newly downloaded file.
 
     Returns
     ----------
@@ -179,10 +183,12 @@ def getTaiMinusUtc(mjdUtc):
     ValueError - if mjdUtc is before 1972-01-01 (MJD 41317), the start of the
         current leap-second system.
     """
-    if mjdUtc < LEAP_SECOND_MJDS[0]:
+    mjds, values = ((LEAP_SECOND_MJDS, LEAP_SECOND_VALUES) if leapSeconds is None
+                    else leapSeconds)
+    if mjdUtc < mjds[0]:
         raise ValueError("Epochs before 1972-01-01 aren't supported (no leap seconds before then).")
-    index = bisect.bisect_right(LEAP_SECOND_MJDS, mjdUtc) - 1
-    return LEAP_SECOND_VALUES[index]
+    index = bisect.bisect_right(mjds, mjdUtc) - 1
+    return values[index]
 
 def datetimeToMjd(epoch):
     """ Convert a timezone-aware datetime to a two-part Modified Julian Date.
@@ -212,6 +218,20 @@ def datetimeToMjd(epoch):
         raise ValueError("Use a timezone-aware datetime, e.g. tzinfo=timezone.utc.")
     sinceMjdEpoch = epoch - MJD_EPOCH
     return sinceMjdEpoch.days, sinceMjdEpoch.seconds + 1e-6*sinceMjdEpoch.microseconds
+
+def mjdToDate(mjd):
+    """ Convert a Modified Julian Date to the calendar date of its day (the
+    inverse of datetimeToMjd, to the day).
+
+    Arguments
+    ----------
+    mjd - float, Modified Julian Date in days, in any time scale (normally UTC).
+
+    Returns
+    ----------
+    datetime.date, the calendar day that contains mjd, in the same time scale.
+    """
+    return (MJD_EPOCH + datetime.timedelta(days=mjd)).date()
 
 def normaliseDaySeconds(day, seconds):
     """ Normalise a two-part (day, seconds of day) epoch: move whole days from
@@ -274,7 +294,8 @@ def getTimeScales(epoch0Utc, elapsedSecs):
     return {'TAI':(taiDay, taiSeconds), 'UTC':utc, 'TT':tt}
 
 #%% EARTH ORIENTATION PARAMETERS.
-def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all')):
+def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all'),
+                    leapSeconds=None):
     """ Read the IERS finals2000A.all file with daily Earth orientation
     parameters (EOP).
 
@@ -291,6 +312,9 @@ def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all')):
     Arguments
     ----------
     fileName - str, path to finals2000A.all.
+    leapSeconds - 2-tuple of lists of floats (MJDs in days, TAI-UTC in s), as
+        returned by readLeapSeconds, used to convert UT1-UTC to UT1-TAI; None
+        (default) for the table loaded at import (see getTaiMinusUtc).
 
     Returns
     ----------
@@ -316,7 +340,7 @@ def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all')):
             mjds.append( mjd )
             xps.append( float(line[18:27])*ARCSEC_TO_RAD )
             yps.append( float(line[37:46])*ARCSEC_TO_RAD )
-            ut1MinusTais.append( float(line[58:68]) - getTaiMinusUtc(mjd) )
+            ut1MinusTais.append( float(line[58:68]) - getTaiMinusUtc(mjd, leapSeconds) )
             dX = line[97:106].strip(); dY = line[116:125].strip()
             dXs.append( float(dX)*MILLIARCSEC_TO_RAD if dX else 0.0 )
             dYs.append( float(dY)*MILLIARCSEC_TO_RAD if dY else 0.0 )
