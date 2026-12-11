@@ -50,15 +50,26 @@ import scipy.special
 
 #%% Helper functions.
 def readEGM96Coefficients():
-    """ Read the EGM96 gravitational field model coefficients from EGM96coefficients
-    file and parse them to be used with computeGravitationalPotential functions.
-    
+    """ Read the EGM96 gravitational field model coefficients from the
+    EGM96coefficients file, to be used in calculateGravityAcceleration.
+
+    The file is opened with a relative path, so run the script from the
+    repository folder. It contains degrees 2 to 304 complete, but degree 305
+    only up to order 264, and nothing above it: the file is truncated (the
+    full EGM96 model goes to degree and order 360). So use MAX_DEGREE <= 304.
+    Degrees 0 and 1 are added here: C_00 = 1 (the central term) and C_10 = C_11 = S_11 = 0
+    (because the origin is at the Earth's centre of mass).
+
+    Arguments
+    ----------
+    None.
+
     Returns
     ----------
-    2-tuple of the C and S coefficnients of EGM96 model. They are stored in dictionaries
-        of list. The keys are degrees of the potential expansion and the values
-        of the list entries are the coefficients corresponding to the orders for
-        the expansion to a given degree.
+    2-tuple of dicts (Ccoeffs, Scoeffs) with the FULLY NORMALISED, dimensionless
+        coefficients C-bar_nm and S-bar_nm. The keys are the degrees n (int,
+        0 to 305), and each value is a list of floats of length n+1 (except
+        for the truncated degree 305) indexed by the order m, so C-bar_nm is Ccoeffs[n][m]. S-bar_n0 is always 0.
     
     Reference
     ----------
@@ -120,26 +131,27 @@ def readEGM96Coefficients():
 #   Runge-Kutta method such as RKF45 or Dormand-Prince DOP853, which is easy
 #   to port to C, with step-size control based on a position error tolerance.
 def RungeKutta4(X, t, dt, rateOfChangeFunction):
-    """ Use fourth-order Runge-Kutta numericla integration method to propagate
-    a system of differential equations from state X, expressed at time t, by a
-    time increment dt. Evolution of the sytstem is given by the rateOfChangeFunction
-    that gives the rates of change of all the components of state X.
-    
+    """ Use the classical fourth-order Runge-Kutta method to propagate a system
+    of ordinary differential equations dX/dt = f(X, t) from state X at time t
+    by one fixed time step dt. The local truncation error is O(dt^5), the
+    global error O(dt^4).
+
     Arguments
     ----------
-    X - numpy.ndarray of shape (1,6) with three Cartesian positions and three velocities
-        in an inertial reference frame in metres and metres per second, respectively.
-    t - float, time elapsed in seconds since the initial epoch, at which state X is defined.
-    dt - float, epoch increment to which the state X is to be propagated in seconds.
-    rateOfChangeFunction - function that returns a numpy.ndarray of shape (1,3)
-        with three Cartesian components of the acceleration in m/s2 given in an
-        inertial reference frame. Its arguments are the state X and epoch t.
-    
+    X - numpy.ndarray of shape (6,) with three Cartesian positions and three
+        velocities in the inertial frame (GCRS), in m and m/s, respectively.
+    t - float, time at which X is defined, in SI seconds elapsed since the
+        initial epoch, epoch_0.
+    dt - float, time step in seconds. May be negative to propagate backwards.
+    rateOfChangeFunction - callable f(X, t) that takes a state like X and a
+        time like t, and returns a numpy.ndarray of shape (6,) with the rates of
+        change of X: three velocities (m/s) and three accelerations (m/s^2)
+        in the same frame as X. E.g. computeRateOfChangeOfState.
+
     Returns
     ----------
-    numpy.ndarray of shape (1,6) with three Cartesian positions and three velocities
-        in an inertial reference frame in metres and metres per second, respectively,
-        propagated to time t+dt.
+    numpy.ndarray of shape (6,), the state propagated to time t+dt, in the
+        same frame and units as X.
     """
     dxdt = rateOfChangeFunction(X, t)
     k0 = dt*dxdt
@@ -176,8 +188,10 @@ def calculateGeocentricLatLon(stateVec, elapsedSecs):
 
     Returns
     ----------
-    3-tuple of floats with geocentric co-latitude and longitude in radians, and
-        radius in the distance units of stateVec.
+    3-tuple of floats:
+        - geocentric co-latitude in radians, in [0, pi] (0 at the north pole),
+        - longitude in radians, in (-pi, pi], positive east of Greenwich,
+        - geocentric radius in the distance units of stateVec.
 
     TODO(step 3): the gravity acceleration computed in ITRS has to be rotated
         back to GCRS with the transpose of the same matrix:
@@ -205,26 +219,35 @@ def calculateGeocentricLatLon(stateVec, elapsedSecs):
 
 def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
     """ Calculate the acceleration due to atmospheric drag acting on the
-    satellite at a given state (3 positions and 3 velocities) and epoch.
-    Use NRLMSISE2000 atmospheric model with globally defined solar activity
-    proxies:
-        F10_7A - 81-day average F10.7.
-        F10_7 - daily F10.7 for the previous day.
-        MagneticIndex - daily magnetic index AP.
-        NRLMSISEaph - nrlmsise_00_header.ap_array with magnetic values.#
-    
+    satellite at a given state (3 positions and 3 velocities) and epoch,
+    using the NRLMSISE-00 atmospheric density model.
+
+    Uses these globals, set in the settings cells:
+        F10_7A - float, 81-day average of the F10.7 solar radio flux, in solar
+            flux units (1 sfu = 1e-22 W m^-2 Hz^-1).
+        F10_7 - float, daily F10.7 for the previous day, in sfu.
+        MagneticIndex - float, daily geomagnetic index Ap (in units of 2 nT).
+        NRLMSISEaph - nrlmsise_00_header.ap_array, 3-hourly ap values (only
+            used if NRLMSISEflags.switches[9] == -1).
+        NRLMSISEflags - nrlmsise_00_header.nrlmsise_flags, model switches.
+        Cd - float, dimensionless drag coefficient.
+        dragArea - float, cross-sectional area exposed to the flow, in m^2.
+
     Arguments
     ----------
-    numpy.ndarray of shape (1,6) with three Cartesian positions and three
-        velocities in an inertial reference frame in metres and metres per
-        second, respectively.
-    elapsedSecs - float corresponding to the seconds elapsed since initial
-        propagation epoch at which the rate of change is to be computed.
-    
+    stateVec - numpy.ndarray of shape (6,) with three Cartesian positions and
+        three velocities in the inertial frame (GCRS), in m and m/s,
+        respectively.
+    elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0,
+        at which the acceleration is to be computed (currently unused, see
+        the TODO below).
+    satMass - float, satellite mass in kg.
+
     Returns
     ----------
-    numpy.ndarray of shape (1,3) with three Cartesian components of the
-        acceleration in m/s2 given in an inertial reference frame.
+    numpy.ndarray of shape (3,) with the three Cartesian components of the
+        drag acceleration in m/s^2 in the inertial frame (GCRS). NB the
+        current implementation is wrong, see TODO(step 5) below.
 
     TODO(step 5): fix the drag model. It has four bugs, then missing inputs.
     -------------------------------------------------------------------------
@@ -308,24 +331,32 @@ def calculateDragAcceleration(stateVec, elapsedSecs, satMass):
     return dragForce/satMass
 
 def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
-    """ Calculate the acceleration due to gravtiy acting on the satellite at
-    a given state (3 positions and 3 velocities). Ignore satellite's mass,
-    i.e. use a restricted two-body problem.
-    
+    """ Calculate the acceleration due to the Earth's gravity acting on the
+    satellite at a given state (3 positions and 3 velocities). The satellite's
+    mass is neglected, i.e. this is the restricted two-body problem plus,
+    optionally, the non-spherical part of the Earth's gravity field.
+
+    Uses these globals: GM and EARTH_EQUATORIAL_RADIUS (from constants.py),
+    MAX_DEGREE (int, highest degree of the expansion), Ccoeffs and Scoeffs
+    (from readEGM96Coefficients), and epoch_0 (through
+    calculateGeocentricLatLon).
+
     Arguments
     ----------
-    numpy.ndarray of shape (1,6) with three Cartesian positions and three
-        velocities in an inertial reference frame in metres and metres per
-            second, respectively.
-    elapsedSecs - float corresponding to the seconds elapsed since initial
-        propagation epoch at which the rate of change is to be computed.
-    useGeoid - bool, whether to compute the gravity by using EGM geopotential
-        expansion (True) or a restricted two-body problem (False).
-    
+    stateVec - numpy.ndarray of shape (6,) with three Cartesian positions and
+        three velocities in the inertial frame (GCRS), in m and m/s,
+        respectively. Only the positions are used.
+    elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0,
+        at which the acceleration is to be computed. Needed for the
+        Earth-fixed position when useGeoid is True.
+    useGeoid - bool, whether to use the EGM96 geopotential expansion up to
+        MAX_DEGREE (True) or only the central, point-mass term (False).
+
     Returns
     ----------
-    numpy.ndarray of shape (1,3) with three Cartesian components of the
-        acceleration in m/s2 given in an inertial reference frame.
+    numpy.ndarray of shape (3,) with the three Cartesian components of the
+        gravitational acceleration in m/s^2 in the inertial frame (GCRS).
+        NB the useGeoid=True branch is wrong, see TODO(step 3) below.
 
     TODO(step 3): rewrite the geopotential acceleration. Problems found:
     -------------------------------------------------------------------
@@ -431,19 +462,26 @@ def calculateGravityAcceleration(stateVec, elapsedSecs, useGeoid):
     return gravityAcceleration
     
 def computeRateOfChangeOfState(stateVector, elapsedSecs):
-    """ Compute the rate of change of the state vector.
-    
+    """ Compute the rate of change of the state vector, i.e. the right-hand side
+    of the equations of motion dX/dt = f(X, t), for use with RungeKutta4.
+
+    Uses these globals to select the force model: USE_GEOID (bool, passed to
+    calculateGravityAcceleration), USE_DRAG (bool) and satelliteMass (float,
+    kg, passed to calculateDragAcceleration).
+
     Arguments
     ----------
-    stateVector - numpy.ndarray of shape (1,6) with three Cartesian positions
-        and three velocities given in an inertial frame of reference.
-    elapsedSecs - float corresponding to the seconds elapsed since initial
-        propagation epoch at which the rate of change is to be computed.
-        
+    stateVector - numpy.ndarray of shape (6,) with three Cartesian positions
+        and three velocities in the inertial frame (GCRS), in m and m/s,
+        respectively.
+    elapsedSecs - float, SI seconds elapsed since the initial epoch, epoch_0,
+        at which the rate of change is to be computed.
+
     Returns
     ----------
-    numpy.ndarray of shape (1,6) with the rates of change of position and velocity
-        in the same inertial frame as the one in which stateVector was given.
+    numpy.ndarray of shape (6,): the velocity (rate of change of position,
+        m/s) followed by the total acceleration (rate of change of velocity,
+        m/s^2), in the same frame as stateVector.
     """
     # A vector of the gravity force from EGM96 model.
     gravityAcceleration = calculateGravityAcceleration(stateVector, elapsedSecs,
@@ -462,18 +500,19 @@ def computeRateOfChangeOfState(stateVector, elapsedSecs):
     return stateDerivatives
 
 def calculateCircularPeriod(stateVec):
-    """ Calculate the orbital period of a circular, Keplerian orbit passing through
-    the state vector (3 positions and velocities).
-    
+    """ Calculate the period of a circular Keplerian (two-body) orbit with the
+    radius of the given position: T = 2*pi*sqrt(r^3/GM), with GM from
+    constants.py. The velocity is ignored, so this is only the actual period
+    if the orbit really is circular.
+
     Arguments
     ----------
-    numpy.ndarray of shape (1,3) with three Cartesian positions and velocities,
-        in mtres and m/s, respectively.
-    
+    stateVec - numpy.ndarray of shape (6,) (or (3,)) whose first three
+        elements are the Cartesian position in m, in any geocentric frame.
+
     Returns
     ----------
-    Orbital period of a circular orbit corresponding to the supplied state vector
-        in seconds.
+    float, the period of the circular orbit in seconds.
     """
     return 2*math.pi*numpy.sqrt(math.pow(numpy.linalg.norm(stateVec[:3]),3)/GM)
 
@@ -523,8 +562,6 @@ dragArea = 5.0 # Area exposed to atmospheric drag, m2.
 #   using utilities.coe2rv, e.g. a sun-synchronous orbit:
 #       sma = EARTH_EQUATORIAL_RADIUS + 700e3, ecc = 0.001, incl = 98.19 deg,
 #   which should give dRAAN/dt ~ +0.9856 deg/day (360 deg per year).
-#   Note: coe2rv's docstring says km and km/s, but the units follow sma
-#   (GM is in m^3/s^2), so it returns m and m/s when sma is in m.
 state_0 = numpy.array([EARTH_EQUATORIAL_RADIUS+500.0e3,0.,0.,0.,0.,0.]) # Initial state vector with Cartesian positions and velocities in m and m/s.
 state_0[5] = numpy.sqrt( GM/numpy.linalg.norm(state_0[:3]) ) # Simple initial condition for test purposes: a circular orbit with velocity pointing along the +Z direction.
 epoch_0 = datetime(2017, 9, 27, 12, 22, 0, 200, tzinfo=timezone.utc) # NB the 7th argument is microseconds, i.e. this is 12:22:00.000200.
@@ -613,10 +650,9 @@ for i in range(1, len(epochsOfInterest)): # Propagate the state to all the desir
 #     cross-track frame (utilities.inertialToRTC). This shows the size of the
 #     perturbation far better than the 3D plot. With J2 and the same
 #     initial state, expect along-track differences of order tens of km per orbit.
-#   - Note: utilities.inertialToVNC normalises normalUnit_inertial twice and
-#     never normalises coNormalUnit_inertial (line 38). This is harmless
-#     because the cross product of two orthogonal unit vectors is a unit
-#     vector, but it was probably meant to be coNormal.
+#   - Before using utilities.inertialToRTC or inertialToVNC, fix their
+#     handedness: both currently return reflections (determinant -1), not
+#     rotations. See the TODO(step 4) notes in their docstrings.
 altitudes = numpy.linalg.norm(propagatedStates[:,:3], axis=1) - EARTH_EQUATORIAL_RADIUS # Altitudes above spherical Earth...
 specificEnergies = [ numpy.linalg.norm(x[3:])*numpy.linalg.norm(x[3:]) -
                     GM*satelliteMass/numpy.linalg.norm(x[:3]) for x in propagatedStates] # ...and corresponding specific orbital energies.

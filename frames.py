@@ -72,21 +72,57 @@ from constants import (ARCSEC_TO_RAD, MILLIARCSEC_TO_RAD, MICROARCSEC_TO_RAD,
 # Passive rotations (they rotate the coordinate frame, not the vector), the same
 # convention as SOFA's iauRx, iauRy and iauRz and as Vallado's ROT1, ROT2, ROT3.
 def R1(angle):
-    """ Passive rotation by angle (radians) about the x-axis. """
+    """ Passive rotation matrix about the x-axis (rotates the coordinate frame,
+    not the vector, by +angle). Same convention as SOFA's iauRx and Vallado's ROT1.
+
+    Arguments
+    ----------
+    angle - float, rotation angle in radians.
+
+    Returns
+    ----------
+    numpy.ndarray of shape (3,3) such that v_new = R1(angle) @ v_old, where
+        v_old and v_new are the components of the same vector in the old and the
+        rotated frame.
+    """
     c = math.cos(angle); s = math.sin(angle)
     return numpy.array([[1.0, 0.0, 0.0],
                         [0.0,   c,   s],
                         [0.0,  -s,   c]])
 
 def R2(angle):
-    """ Passive rotation by angle (radians) about the y-axis. """
+    """ Passive rotation matrix about the y-axis (rotates the coordinate frame,
+    not the vector, by +angle). Same convention as SOFA's iauRy and Vallado's ROT2.
+
+    Arguments
+    ----------
+    angle - float, rotation angle in radians.
+
+    Returns
+    ----------
+    numpy.ndarray of shape (3,3) such that v_new = R2(angle) @ v_old, where
+        v_old and v_new are the components of the same vector in the old and the
+        rotated frame.
+    """
     c = math.cos(angle); s = math.sin(angle)
     return numpy.array([[  c, 0.0,  -s],
                         [0.0, 1.0, 0.0],
                         [  s, 0.0,   c]])
 
 def R3(angle):
-    """ Passive rotation by angle (radians) about the z-axis. """
+    """ Passive rotation matrix about the z-axis (rotates the coordinate frame,
+    not the vector, by +angle). Same convention as SOFA's iauRz and Vallado's ROT3.
+
+    Arguments
+    ----------
+    angle - float, rotation angle in radians.
+
+    Returns
+    ----------
+    numpy.ndarray of shape (3,3) such that v_new = R3(angle) @ v_old, where
+        v_old and v_new are the components of the same vector in the old and the
+        rotated frame.
+    """
     c = math.cos(angle); s = math.sin(angle)
     return numpy.array([[  c,   s, 0.0],
                         [ -s,   c, 0.0],
@@ -94,12 +130,18 @@ def R3(angle):
 
 #%% LEAP SECONDS AND TIME SCALES.
 def readLeapSeconds(fileName=os.path.join(DATA_DIRECTORY, 'Leap_Second.dat')):
-    """ Read the IERS table of TAI-UTC.
+    """ Read the IERS table of TAI-UTC (leap seconds).
+
+    Arguments
+    ----------
+    fileName - str, path to the IERS Leap_Second.dat file. Lines starting with #
+        are comments; the others are: MJD, day, month, year, TAI-UTC (s).
 
     Returns
     ----------
-    2-tuple of lists: MJDs (UTC) from which each value of TAI-UTC applies, and
-        the TAI-UTC values in seconds. Sorted by MJD.
+    2-tuple of lists of floats, both sorted by MJD:
+        - UTC Modified Julian Dates (days) from which each TAI-UTC value applies,
+        - the corresponding TAI-UTC values in seconds.
     """
     mjds = []; taiMinusUtcs = []
     with open(fileName, 'r') as leapFile:
@@ -115,22 +157,51 @@ def readLeapSeconds(fileName=os.path.join(DATA_DIRECTORY, 'Leap_Second.dat')):
 LEAP_SECOND_MJDS, LEAP_SECOND_VALUES = readLeapSeconds()
 
 def getTaiMinusUtc(mjdUtc):
-    """ TAI-UTC in seconds at the given UTC Modified Julian Date. Only valid
-    from 1972-01-01 (the start of the current leap-second system). """
+    """ Look up TAI-UTC (the accumulated leap seconds) at a UTC epoch.
+
+    Arguments
+    ----------
+    mjdUtc - float, UTC Modified Julian Date in days. A single float is precise
+        enough here, because TAI-UTC only changes at 0h UTC on the dates
+        listed in the table.
+
+    Returns
+    ----------
+    float, TAI-UTC in seconds.
+
+    Raises
+    ----------
+    ValueError - if mjdUtc is before 1972-01-01 (MJD 41317), the start of the
+        current leap-second system.
+    """
     if mjdUtc < LEAP_SECOND_MJDS[0]:
         raise ValueError("Epochs before 1972-01-01 aren't supported (no leap seconds before then).")
     index = bisect.bisect_right(LEAP_SECOND_MJDS, mjdUtc) - 1
     return LEAP_SECOND_VALUES[index]
 
 def datetimeToMjd(epoch):
-    """ Convert a timezone-aware datetime to a two-part Modified Julian Date:
-    the integer day and the seconds of that day. Two parts keep the full
-    precision: a single float MJD (~6e4 days) resolves only ~1 microsecond,
-    which is ~0.5 mm of Earth rotation at the equator. Harmless here, but
-    the two-part form costs nothing.
+    """ Convert a timezone-aware datetime to a two-part Modified Julian Date.
 
-    Note: datetime can't represent a leap second (23:59:60). That's fine for an
-    initial epoch.
+    Two parts keep the full precision: a single float MJD (~6e4 days) resolves
+    only ~1 microsecond, which is ~0.5 mm of Earth rotation at the equator.
+    Harmless here, but the two-part form costs nothing.
+
+    Arguments
+    ----------
+    epoch - datetime.datetime, timezone-aware (e.g. tzinfo=timezone.utc). The
+        MJD is in the same time scale as epoch, normally UTC. datetime can't
+        represent a leap second (23:59:60); that's fine for an initial epoch.
+
+    Returns
+    ----------
+    2-tuple:
+        - int, the MJD of the day of epoch (days since 1858-11-17 0h),
+        - float, the seconds since the start of that day, 0 <= seconds < 86400,
+          with microsecond resolution.
+
+    Raises
+    ----------
+    ValueError - if epoch has no timezone (a naive datetime).
     """
     if epoch.tzinfo is None:
         raise ValueError("Use a timezone-aware datetime, e.g. tzinfo=timezone.utc.")
@@ -138,18 +209,52 @@ def datetimeToMjd(epoch):
     return sinceMjdEpoch.days, sinceMjdEpoch.seconds + 1e-6*sinceMjdEpoch.microseconds
 
 def normaliseDaySeconds(day, seconds):
-    """ Move whole days from seconds to day so that 0 <= seconds < 86400. """
-    wholeDays = math.floor(seconds/SECONDS_PER_DAY)
-    return day + wholeDays, seconds - wholeDays*SECONDS_PER_DAY
+    """ Normalise a two-part (day, seconds of day) epoch: move whole days from
+    seconds to day, so that 0 <= seconds < 86400. Works with negative seconds
+    and with seconds of more than a day, e.g. (61000, -10.0) becomes
+    (60999, 86390.0).
 
-def getTimeScales(epoch0Utc, elapsedSecs):
-    """ Compute TAI, UTC and TT, as two-part MJDs, at elapsedSecs SI seconds
-    after the UTC epoch epoch0Utc.
+    Arguments
+    ----------
+    day - int, day number (normally an MJD) in days.
+    seconds - float, seconds since the start of that day; any value.
 
     Returns
     ----------
-    dict with keys 'TAI', 'UTC' and 'TT', each a 2-tuple of (integer MJD,
-        seconds of day).
+    2-tuple:
+        - int, day number in days,
+        - float, seconds of that day, 0 <= seconds < 86400.
+    """
+    wholeDays = math.floor(seconds/SECONDS_PER_DAY)
+    day, seconds = day + wholeDays, seconds - wholeDays*SECONDS_PER_DAY
+    if seconds >= SECONDS_PER_DAY: # Rounding, e.g. seconds = -1e-13 gives 86400.0 above.
+        day, seconds = day + 1, seconds - SECONDS_PER_DAY
+    return day, seconds
+
+def getTimeScales(epoch0Utc, elapsedSecs):
+    """ Compute the TAI, UTC and TT epochs that are elapsedSecs SI seconds after
+    the UTC epoch epoch0Utc.
+
+    The elapsed time is added in TAI, a uniform time scale, and UTC is derived
+    from TAI, so leap seconds are handled correctly. During an inserted leap
+    second (23:59:60 UTC), UTC is returned as 00:00:00 of the next day, because
+    seconds of day can't reach 86400; it never runs backwards.
+
+    Arguments
+    ----------
+    epoch0Utc - datetime.datetime, timezone-aware UTC epoch at elapsedSecs = 0.
+    elapsedSecs - float, SI seconds since epoch0Utc; may be negative.
+
+    Returns
+    ----------
+    dict with keys 'TAI', 'UTC' and 'TT'. Each value is a 2-tuple:
+        - int, Modified Julian Date of the day in that time scale (days),
+        - float, seconds since the start of that day, 0 <= seconds < 86400.
+
+    Raises
+    ----------
+    ValueError - if an epoch is before 1972-01-01 (see getTaiMinusUtc), or
+        epoch0Utc is a naive datetime.
     """
     day0, seconds0 = datetimeToMjd(epoch0Utc)
     # TAI at the initial epoch, then add the elapsed (uniform) time.
@@ -166,24 +271,36 @@ def getTimeScales(epoch0Utc, elapsedSecs):
 #%% EARTH ORIENTATION PARAMETERS.
 def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all')):
     """ Read the IERS finals2000A.all file with daily Earth orientation
-    parameters. Uses the IERS Rapid Service/Prediction Center (Bulletin A)
-    columns, which include observed values and predictions. Days without a
-    UT1-UTC value (the empty lines at the end) are skipped. If dX and dY are
-    missing (far predictions), they're set to zero.
+    parameters (EOP).
 
-    Fixed-width columns (1-based, from readme.finals2000A, linked in the
-    module docstring):
+    Uses the IERS Rapid Service/Prediction Center (Bulletin A) columns, which
+    include observed values and predictions. Days without a UT1-UTC value (the
+    empty lines at the end of the file) are skipped. If dX and dY are missing
+    (far predictions), they're set to zero.
+
+    Fixed-width columns (1-based, from readme.finals2000A, linked in the module
+    docstring):
         8-15 MJD, 19-27 PM-x (arcsec), 38-46 PM-y (arcsec),
         59-68 UT1-UTC (s), 98-106 dX (mas), 117-125 dY (mas).
 
+    Arguments
+    ----------
+    fileName - str, path to finals2000A.all.
+
     Returns
     ----------
-    dict of numpy.ndarrays with keys:
-        'MJD' - UTC MJD at 0h of each day,
-        'xp', 'yp' - polar motion in radians,
+    dict of numpy.ndarrays of floats, all of shape (N,) for N days:
+        'MJD' - UTC Modified Julian Date at 0h of each day, in days,
+        'xp', 'yp' - polar motion coordinates of the CIP in the ITRS, in radians,
         'UT1-TAI' - UT1-TAI in seconds. UT1-UTC jumps by 1 s at every leap
             second, but UT1-TAI is continuous, so it can be interpolated.
-        'dX', 'dY' - celestial pole offsets w.r.t. IAU 2006/2000A in radians.
+        'dX', 'dY' - celestial pole offsets w.r.t. the IAU 2006/2000A model, in
+            radians.
+
+    Raises
+    ----------
+    ValueError - if the days aren't consecutive (interpolateEOP relies on
+        exactly one entry per day).
     """
     mjds = []; xps = []; yps = []; ut1MinusTais = []; dXs = []; dYs = []
     with open(fileName, 'r') as finalsFile:
@@ -210,12 +327,25 @@ def readFinals2000A(fileName=os.path.join(DATA_DIRECTORY, 'finals2000A.all')):
 EOP = readFinals2000A()
 
 def interpolateEOP(mjdUtc):
-    """ Linearly interpolate the daily Earth orientation parameters to the
-    given UTC Modified Julian Date (a float is precise enough here).
+    """ Linearly interpolate the daily Earth orientation parameters (the global
+    EOP, read from finals2000A.all at import) to a UTC epoch.
+
+    Arguments
+    ----------
+    mjdUtc - float, UTC Modified Julian Date in days. A single float is precise
+        enough here (~1 microsecond), because the EOP change slowly.
 
     Returns
     ----------
-    dict with the same keys as readFinals2000A, apart from 'MJD', with floats.
+    dict of floats:
+        'xp', 'yp' - polar motion in radians,
+        'UT1-TAI' - UT1-TAI in seconds,
+        'dX', 'dY' - celestial pole offsets in radians.
+
+    Raises
+    ----------
+    ValueError - if mjdUtc is outside the days in the file. Re-download
+        finals2000A.all to extend the predictions.
     """
     firstMjd = EOP['MJD'][0]; lastMjd = EOP['MJD'][-1]
     if not firstMjd <= mjdUtc <= lastMjd:
@@ -229,23 +359,36 @@ def interpolateEOP(mjdUtc):
 
 #%% PRECESSION-NUTATION: X, Y, s SERIES.
 def readXYsSeries(fileName):
-    """ Read one of the IERS Conventions 2010 tables 5.2a (X), 5.2b (Y) or
-    5.2d (s+XY/2).
+    """ Read one of the IERS Conventions 2010 tables 5.2a (X), 5.2b (Y) or 5.2d
+    (s+XY/2).
 
-    Each table has a polynomial part (6 coefficients for t^0...t^5) and a
+    Each table has a polynomial part (6 coefficients for t^0 ... t^5) and a
     non-polynomial part, which is a sum of terms
         (a_s*sin(ARG) + a_c*cos(ARG)) * t^j,  j = 0...4,
     where ARG = sum_k(N_k*F_k), with integer multipliers N_k of the 14
-    fundamental arguments F_k (see fundamentalArguments). All amplitudes are in
-    microarcseconds, t is in Julian centuries of TT since J2000.0.
+    fundamental arguments F_k (see fundamentalArguments). t is in Julian
+    centuries of TT since J2000.0.
+
+    Arguments
+    ----------
+    fileName - str, path to the table, e.g. data/tab5.2a.txt.
 
     Returns
     ----------
     dict with keys:
-        'polynomial' - numpy.ndarray of shape (6,), microarcseconds,
-        'a_s', 'a_c' - numpy.ndarrays of shape (N,), microarcseconds,
-        'power' - numpy.ndarray of shape (N,) with j for each term,
-        'multipliers' - numpy.ndarray of shape (N,14) with N_k for each term.
+        'polynomial' - numpy.ndarray of shape (6,), coefficients of t^0 ... t^5
+            in microarcseconds,
+        'a_s', 'a_c' - numpy.ndarrays of shape (N,), sine and cosine amplitudes
+            in microarcseconds, for N terms,
+        'power' - numpy.ndarray of ints of shape (N,), the power j of t for
+            each term,
+        'multipliers' - numpy.ndarray of shape (N,14), the integer multipliers
+            N_k, stored as floats so that multipliers @ arguments is a plain
+            float matrix product.
+
+    Raises
+    ----------
+    ValueError - if no polynomial or no terms could be read.
     """
     polynomial = None; a_s = []; a_c = []; powers = []; multipliers = []
     power = None
@@ -300,7 +443,9 @@ def fundamentalArguments(t):
 
     Returns
     ----------
-    numpy.ndarray of shape (14,) with the arguments in radians.
+    numpy.ndarray of shape (14,) with the arguments in radians. The Delaunay
+        arguments are reduced to (-2*pi, 2*pi); the planetary ones aren't
+        reduced, which doesn't matter because they're only used inside sin/cos.
     """
     t2 = t*t; t3 = t2*t; t4 = t3*t
     # Delaunay arguments in arcseconds (eq. 5.43), reduced modulo 360 deg first
@@ -325,11 +470,21 @@ def fundamentalArguments(t):
                         L_Me, L_Ve, L_E, L_Ma, L_J, L_Sa, L_U, L_Ne, p_A])
 
 def evaluateSeries(series, t, arguments):
-    """ Evaluate one of the X, Y or s+XY/2 series (see readXYsSeries) at t
-    (Julian centuries of TT since J2000.0), given the fundamental arguments at
-    t. Returns the value in radians.
+    """ Evaluate one of the X, Y or s+XY/2 series (see readXYsSeries).
 
     In C, this is one loop over the terms; see the module docstring.
+
+    Arguments
+    ----------
+    series - dict, as returned by readXYsSeries.
+    t - float, Julian centuries of TT since J2000.0.
+    arguments - numpy.ndarray of shape (14,), the fundamental arguments at t in
+        radians, from fundamentalArguments(t). Passed in so that they're
+        computed once for all three series.
+
+    Returns
+    ----------
+    float, the value of the series in radians.
     """
     polynomial = series['polynomial']
     value = polynomial[0] + t*(polynomial[1] + t*(polynomial[2] + t*(polynomial[3]
@@ -350,7 +505,11 @@ def celestialPoleXYs(t):
 
     Returns
     ----------
-    3-tuple of floats X, Y, s in radians.
+    3-tuple of floats, all in radians:
+        - X, Y: the coordinates of the unit vector of the CIP in the GCRS
+          (direction cosines, which are numerically the same as angles in
+          radians), including frame bias, precession and nutation,
+        - s: the CIO locator, which positions the CIO on the CIP equator.
     """
     arguments = fundamentalArguments(t)
     X = evaluateSeries(SERIES_X, t, arguments)
@@ -360,17 +519,23 @@ def celestialPoleXYs(t):
 
 #%% EARTH ROTATION ANGLE.
 def earthRotationAngle(ut1Day, ut1Seconds):
-    """ Earth Rotation Angle (IERS Conventions 2010, eq. 5.15) from a two-part
-    UT1 MJD:
+    """ Earth Rotation Angle (IERS Conventions 2010, eq. 5.15):
         ERA = 2*pi*(0.7790572732640 + 1.00273781191135448*Du),
         Du = JD_UT1 - 2451545.0.
     Written as Du + 0.00273781191135448*Du, where the fractional part of Du
     comes straight from the seconds of day, so no precision is lost to the
     large number of whole turns (the same trick as SOFA's iauEra00).
 
+    Arguments
+    ----------
+    ut1Day - int, UT1 Modified Julian Date of the day in days.
+    ut1Seconds - float, UT1 seconds since the start of that day,
+        0 <= ut1Seconds < 86400 (see normaliseDaySeconds).
+
     Returns
     ----------
-    float, ERA in radians in [0, 2*pi).
+    float, ERA in radians in [0, 2*pi): the angle between the CIO and the
+        TIO, measured along the CIP equator.
     """
     dayFraction = ut1Seconds/SECONDS_PER_DAY
     Du = (ut1Day - MJD_J2000) + dayFraction
@@ -381,24 +546,31 @@ def earthRotationAngle(ut1Day, ut1Seconds):
 #%% THE COMPLETE TRANSFORMATION.
 @functools.lru_cache(maxsize=16)
 def gcrsToItrsMatrix(epoch0Utc, elapsedSecs):
-    """ Rotation matrix from GCRS (inertial) to ITRS (Earth-fixed) at
-    elapsedSecs SI seconds after the UTC epoch epoch0Utc:
+    """ Rotation matrix from GCRS (inertial) to ITRS (Earth-fixed) at elapsedSecs
+    SI seconds after the UTC epoch epoch0Utc:
         r_ITRS = M @ r_GCRS,  and back: r_GCRS = M.T @ r_ITRS.
     The same matrices transform accelerations. Velocities need the Earth's
     rotation as well: v_ITRS = M @ v_GCRS - omega x r_ITRS (not implemented).
 
-    Results are cached: RK4 evaluates the same epoch twice per step
-    (k1 and k2 at t+dt/2), and the next step starts where the previous one
-    ended, so about half of the calls are cache hits.
+    Results are cached: RK4 evaluates the same epoch twice per step (k1 and k2
+    at t+dt/2), and the next step starts where the previous one ended, so
+    about half of the calls are cache hits. Don't modify the returned array
+    in place, because the cache returns the same object again.
 
     Arguments
     ----------
-    epoch0Utc - timezone-aware datetime, the UTC epoch at elapsedSecs = 0.
+    epoch0Utc - datetime.datetime, timezone-aware UTC epoch at elapsedSecs = 0.
+        Must be hashable (datetimes are), for the cache.
     elapsedSecs - float, SI seconds since epoch0Utc.
 
     Returns
     ----------
-    numpy.ndarray of shape (3,3).
+    numpy.ndarray of shape (3,3), the orthonormal rotation matrix M.
+
+    Raises
+    ----------
+    ValueError - if the epoch is outside the EOP data (see interpolateEOP) or
+        before 1972 (see getTaiMinusUtc).
     """
     times = getTimeScales(epoch0Utc, elapsedSecs)
     utcDay, utcSeconds = times['UTC']
