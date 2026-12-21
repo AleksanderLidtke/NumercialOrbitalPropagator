@@ -9,33 +9,71 @@ import numpy, math, matplotlib.pyplot
 from matplotlib.patches import FancyArrowPatch
 from mpl_toolkits.mplot3d import proj3d
 
-GM = 3986004.415E8 # Earth's gravity constant from EGM96, m**3/s**2.
+from constants import GM
 
 class Arrow3D(FancyArrowPatch):
+    """ A FancyArrowPatch (2D arrow) drawn between two points in 3D axes.
+
+    Since Matplotlib 3.5, the renderer no longer carries the 3D projection
+    matrix (the old renderer.M). Instead, 3D axes call do_3d_projection() on
+    each artist before drawing, and the projection matrix is axes.M.
+
+    Arguments
+    ----------
+    xs, ys, zs - 2-element sequences with the start and end coordinates of
+        the arrow, in data units.
+    *args, **kwargs - passed on to FancyArrowPatch (arrowstyle, color etc.).
+    """
     def __init__(self, xs, ys, zs, *args, **kwargs):
-        FancyArrowPatch.__init__(self, (0,0), (0,0), *args, **kwargs)
+        super().__init__((0,0), (0,0), *args, **kwargs)
         self._verts3d = xs, ys, zs
 
-    def draw(self, renderer):
+    def do_3d_projection(self, renderer=None):
+        """ Project the arrow's 3D end points onto the 2D canvas. Called by
+        Matplotlib's 3D axes before drawing.
+
+        Arguments
+        ----------
+        renderer - unused, kept for compatibility with Matplotlib's call signature.
+
+        Returns
+        ----------
+        float, the smallest projected depth of the two end points, used by
+            Matplotlib to decide the drawing order of 3D artists.
+        """
         xs3d, ys3d, zs3d = self._verts3d
-        xs, ys, zs = proj3d.proj_transform(xs3d, ys3d, zs3d, renderer.M)
+        xs, ys, zs = proj3d.proj_transform(xs3d, ys3d, zs3d, self.axes.M)
         self.set_positions((xs[0],ys[0]),(xs[1],ys[1]))
-        FancyArrowPatch.draw(self, renderer)
+        return numpy.min(zs) # Depth used by Matplotlib to order the artists.
 
 def inertialToVNC(position, velocity):
-    """ Convert position and corresponding velocity in an inertial frame of reference (TEME, ECI or similar) to 
-    Velocity-Normal-Co-normal frame.\n
-    Parameters
+    """ Matrix from an inertial frame (GCRS, TEME, ECI or similar) to the
+    Velocity - Normal - Co-normal (VNC) frame of an orbit. The rows are the
+    unit vectors of the right-handed triad:
+        V - along the velocity,
+        N - along the orbit normal, r x v (the angular momentum direction),
+        C - V x N, which points radially outward for a circular orbit.
+    (Until December 2026, C was N x V, i.e. radially inward, which made the
+    triad left-handed and the matrix a reflection with determinant -1.)
+
+    Arguments
     ----------
-    @param position, velcity - dimensional position and velocity in the inertial frame. Must have the same units.\n
+    position - numpy.ndarray of shape (3,), position in the inertial frame.
+    velocity - numpy.ndarray of shape (3,), velocity in the inertial frame.
+        Any units, as long as position and velocity are consistent; only the
+        directions matter.
+
     Returns
     ----------
-    @return - 3x3 rotation matrix from inertial to VNC frames - DOES NOT INCLUDE TRANSLATION BETWEEN ORIGINS.\n"""
+    numpy.ndarray of shape (3,3), the matrix M with rows V, N, C, such that
+        v_VNC = M @ v_inertial. It does NOT include the translation between the
+        origins: subtract the reference position first to transform positions.
+    """
     velocityUnit_inertial = velocity/math.sqrt(velocity.dot(velocity)) # Unit velocity vector expressed in inertial frame.
     normalUnit_inertial = numpy.cross (position, velocityUnit_inertial)
     normalUnit_inertial = normalUnit_inertial/math.sqrt(normalUnit_inertial.dot(normalUnit_inertial)) # Normal unit vector expressed in inertial frame.
-    coNormalUnit_inertial = numpy.cross( normalUnit_inertial, velocityUnit_inertial)
-    normalUnit_inertial = normalUnit_inertial/math.sqrt(normalUnit_inertial.dot(normalUnit_inertial)); # Co-normal (along radial) unit vector expressed in inertial frame.
+    coNormalUnit_inertial = numpy.cross( velocityUnit_inertial, normalUnit_inertial) # V x N: right-handed triad.
+    coNormalUnit_inertial = coNormalUnit_inertial/math.sqrt(coNormalUnit_inertial.dot(coNormalUnit_inertial)); # Co-normal (radially outward for circular orbits) unit vector expressed in inertial frame.
     
     xAxisUnitVectorInertial=numpy.array([1.,0.,0.]) # Unit vecotrs of the inertial reference frame.
     yAxisUnitVectorInertial=numpy.array([0.,1.,0.])
@@ -49,18 +87,33 @@ def inertialToVNC(position, velocity):
     return rotationMatrix
 
 def inertialToRTC(position, velocity):
-    """ Convert position and corresponding velocity in an inertial frame of reference (TEME, ECI or similar) to 
-    Radial - Transverse - In-track (also called Radial - Along-track - Cross-ctrack) frame.\n
-    Parameters
+    """ Matrix from an inertial frame (GCRS, TEME, ECI or similar) to the Radial -
+    Transverse - Cross-track (RTC) frame of an orbit, also called radial /
+    along-track / cross-track (RSW in Vallado, RTN or RIC elsewhere). The rows
+    are the unit vectors of the right-handed triad:
+        R - along the position vector,
+        T - C x R, which points along the velocity for a circular orbit,
+        C - along the orbit normal, r x v.
+    (Until December 2026, T was R x C, i.e. against the velocity, which made
+    the triad left-handed and the matrix a reflection with determinant -1.)
+
+    Arguments
     ----------
-    @param position, velcity - dimensional position and velocity in the inertial frame. Must have the same units.\n
+    position - numpy.ndarray of shape (3,), position in the inertial frame.
+    velocity - numpy.ndarray of shape (3,), velocity in the inertial frame.
+        Any units, as long as position and velocity are consistent; only the
+        directions matter.
+
     Returns
     ----------
-    @return - 3x3 rotation matrix from inertial to RTS frames - DOES NOT INCLUDE TRANSLATION BETWEEN ORIGINS.\n"""
+    numpy.ndarray of shape (3,3), the matrix M with rows R, T, C, such that
+        v_RTC = M @ v_inertial. It does NOT include the translation between the
+        origins: subtract the reference position first to transform positions.
+    """
     radialUnit_inertial = position/math.sqrt(position.dot(position)) # Unit radial vector expressed in inertial frame.
     crossUnit_inertial = numpy.cross(position, velocity)
     crossUnit_inertial = crossUnit_inertial/math.sqrt(crossUnit_inertial.dot(crossUnit_inertial)) # Cross-track unit vector expressed in the inertial reference frame.
-    transverseUnit_inertial = numpy.cross(radialUnit_inertial, crossUnit_inertial)
+    transverseUnit_inertial = numpy.cross(crossUnit_inertial, radialUnit_inertial) # C x R: right-handed triad.
     transverseUnit_inertial = transverseUnit_inertial/math.sqrt(transverseUnit_inertial.dot(transverseUnit_inertial)) # Transverse unit vector expressed in the inertial reference frame.
 
     xAxisUnitVectorInertial=numpy.array([1.,0.,0.]) # Unit vecotrs of the inertial reference frame.
@@ -76,19 +129,26 @@ def inertialToRTC(position, velocity):
     return rotationMatrix
 
 def getCovarianceEllipsePoints(covarianceMatrix, noPoints=100):
-    """ Generate x and y points that define an uncertainty ellipse, given a 2x2
-    covarianceMatrix.\n
-    Parameters
+    """ Generate points on the 1-sigma uncertainty ellipse of a 2D covariance
+    matrix.
+
+    Arguments
     ----------
-    @param covarianceMatrix - 2x2 covariance matrix.\n
-    @param maxRadius - maximum radius allowed for the ellipse.\n
-    @param noPoints - number of points which will be generated for the ellipse.\n
+    covarianceMatrix - numpy.ndarray of shape (2,2), a symmetric positive
+        (semi-)definite covariance matrix, in units squared (e.g. m^2).
+    noPoints - int, number of points on the ellipse.
+
     Returns
     ----------
-    @return (x,y,z) - 3-tuple of points lying on the ellispe, all of length noPoints, in numpy.array format. z has default value of 0 througout"""
+    3-tuple (x, y, z) of numpy.ndarrays of shape (noPoints,): the ellipse
+        coordinates in the units of the square root of covarianceMatrix (e.g. m),
+        centred at the origin, and z = 0 everywhere (for plotting in 3D axes).
+    """
     angles=numpy.linspace(0., 2*math.pi, noPoints) # Angles around a circle.
     
-    eigenValuesTEMP, eigenVectors = numpy.linalg.eig (covarianceMatrix ) # Compute eigen-stuff
+    # Covariance matrices are symmetric, so use eigh. In NumPy 2.x, the general
+    # eig returns complex arrays even when all the eigenvalues are real.
+    eigenValuesTEMP, eigenVectors = numpy.linalg.eigh(covarianceMatrix) # Compute eigen-stuff
     eigenValues=numpy.array([ [eigenValuesTEMP[0],0.],[0.,eigenValuesTEMP[1]]])
     xy = numpy.hstack( (numpy.cos(angles.reshape(-1,1)),numpy.sin(angles.reshape(-1,1))) ).dot( numpy.sqrt(eigenValues) ).dot(eigenVectors.T)
     x = xy[:,0]
@@ -97,22 +157,35 @@ def getCovarianceEllipsePoints(covarianceMatrix, noPoints=100):
     return (x,y,z)
     
 def plotCovarianceEllipsoid(covarianceMatrix, centreLocation=numpy.array([0.,0.,0.]), axes3d=None, noPoints=100, colour='b'):
-    """ Plots a covariance ellipsoid in the given figure. Include the 1-sigma and 3-sigma probability levels
-    with varying degree of translucence.\n
-    Parameters
+    """ Plot a 3D covariance ellipsoid: wireframes of the 1-sigma surface (more
+    opaque) and the 3-sigma surface (more transparent), plus the 1-sigma ellipses
+    of the three 2D marginal covariances in the x-y, y-z and z-x planes through
+    the centre.
+
+    Arguments
     ----------
-    @param covarianceMatrix - 3x3 numpy.array which descrbes the covaraince ellipsoid.\n
-    @param centreLocation - location of the centre point of the ellipsoid. Assumed to be the origin.\n
-    @param axes3d - axes of the figure where the ellipsoid is to be plotted. If None a new figure will be created.\n
-    @param noPoints - number of points to be found on the ellispe in each dimension (noPoints^3 in total). Keep it low to conserve memory but high enough to get the desired shape accuracy.\n
-    @param colour - coulour designator supported by matplotlib.Axes.plot_wireframe that will be used to plot the ellipsoid surface."""
+    covarianceMatrix - numpy.ndarray of shape (3,3), symmetric positive
+        (semi-)definite covariance matrix, in units squared (e.g. m^2).
+    centreLocation - numpy.ndarray of shape (3,), centre of the ellipsoid in the
+        units of the square root of covarianceMatrix (e.g. m). Default: origin.
+    axes3d - matplotlib 3D axes to plot in. If None, a new figure with 3D axes
+        is created.
+    noPoints - int, number of points along each of the two angles that
+        parametrise the surface (noPoints^2 points in total). Keep it low to
+        save memory, but high enough for a smooth shape.
+    colour - matplotlib colour specification used for all the lines.
+
+    Returns
+    ----------
+    None. Plots in axes3d.
+    """
     Cxy=covarianceMatrix[0:2,0:2]
     Cyz=covarianceMatrix[1:3,1:3]
     Czx=numpy.array([[covarianceMatrix[2,2],covarianceMatrix[2,0]],[covarianceMatrix[0,2],covarianceMatrix[0,0]]])
     
     if axes3d is None: # Create a figure if neccesarry and ge the axes.
         fig3dCovarianceEllipsoid=matplotlib.pyplot.figure()
-        axes3d=fig3dCovarianceEllipsoid.gca(projection='3d')
+        axes3d=fig3dCovarianceEllipsoid.add_subplot(projection='3d') # gca(projection=...) was removed in Matplotlib 3.6.
         
     U, s, rotation = numpy.linalg.svd(covarianceMatrix)
     radii = numpy.sqrt(s)
@@ -143,21 +216,23 @@ def plotCovarianceEllipsoid(covarianceMatrix, centreLocation=numpy.array([0.,0.,
     axes3d.plot_wireframe(x3, y3, z3,  rstride=4, cstride=4, color=colour, alpha=0.1) # Also include the 3-sigma one.
 
 def coe2rv(sma,ecc,incl,raan,argp,ta):
-    """ Convert classical orbital elements into Cartesian ones in the same frame
-    of reference.
-    Parameters
+    """ Convert classical (Keplerian) orbital elements to a Cartesian position
+    and velocity in the same inertial frame (e.g. GCRS), using GM from
+    constants.py. Elliptical orbits only (0 <= ecc < 1).
+
+    Arguments
     ----------
-    * sma - semi-major axis in m
-    * ecc - eccentricity
-    * incl - inclination in degrees
-    * raan - right ascension of ascending node in degrees
-    * argp - argument of perigee in degrees
-    * ta - true anomaly in degrees
-    
+    sma - float, semi-major axis in m.
+    ecc - float, eccentricity, dimensionless.
+    incl - float, inclination in degrees.
+    raan - float, right ascension of the ascending node in degrees.
+    argp - float, argument of perigee in degrees.
+    ta - float, true anomaly in degrees.
+
     Returns
     ----------
-    numpy.ndarray of shape (6,1) with three Cartesian positions and three velocities
-        in km and km/sec, respectively.
+    numpy.ndarray of shape (6,) with three Cartesian positions and three
+        velocities in m and m/s, respectively.
     """
     slr = sma*(1.-ecc*ecc) # Semilatus rectum in km
     
